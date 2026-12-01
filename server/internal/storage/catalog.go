@@ -313,27 +313,29 @@ func (s *Store) SearchResources(ctx context.Context, filter ResourceFilter, curs
 			if e := c.Scan(&covers).Error; e != nil {
 				return e
 			}
+			var matched *domain.CatalogueCoverage
+			var newest time.Time
 			for _, row := range covers {
-				var v domain.CatalogueCoverage
-				if e := json.Unmarshal([]byte(row.Body), &v); e != nil {
+				var observation domain.CatalogueCoverage
+				if e := json.Unmarshal([]byte(row.Body), &observation); e != nil {
 					return e
 				}
-				page.Coverage.Limitations = append(page.Coverage.Limitations, v.Limitations...)
-				if page.Coverage.ObservedAt == "" || v.ObservedAt < page.Coverage.ObservedAt {
-					page.Coverage.ObservedAt = v.ObservedAt
+				page.Coverage.Limitations = append(page.Coverage.Limitations, observation.Limitations...)
+				if page.Coverage.ObservedAt == "" || observation.ObservedAt < page.Coverage.ObservedAt {
+					page.Coverage.ObservedAt = observation.ObservedAt
+				}
+				// A newer applicable observation may invalidate earlier completeness.
+				if filter.SourceRef != "" && coverageContains(observation, filter) {
+					at, _ := time.Parse(time.RFC3339Nano, observation.ObservedAt)
+					if matched == nil || at.After(newest) || at.Equal(newest) && !observation.Complete {
+						matched, newest = &observation, at
+					}
 				}
 			}
-			// Broad existence cannot be proved by imported or snapshot-local membership.
-			// Only a source-specific completed enumeration may make an empty result final.
-			for _, row := range covers {
-				var v domain.CatalogueCoverage
-				if json.Unmarshal([]byte(row.Body), &v) != nil {
-					return ErrInputInvalid
-				}
-				if filter.SourceRef != "" && coverageContains(v, filter) {
-					page.Coverage.Complete = !page.HasMore
-					break
-				}
+			if matched != nil {
+				page.Coverage.Complete = matched.Complete && !page.HasMore
+				page.Coverage.ObservedAt = matched.ObservedAt
+				page.Coverage.Limitations = matched.Limitations
 			}
 		}
 		if page.HasMore {
@@ -360,7 +362,7 @@ func coverageContains(c domain.CatalogueCoverage, f ResourceFilter) bool {
 	if len(f.Regions) == 1 {
 		f.Region = f.Regions[0]
 	}
-	if !c.Complete || c.AccountRef == "" || c.AccountRef != f.AccountRef || c.Selector.Region == "" || c.Selector.Region != f.Region || c.Selector.ResourceType == "" || c.Selector.ResourceType != f.ResourceType {
+	if c.AccountRef == "" || c.AccountRef != f.AccountRef || c.Selector.Region == "" || c.Selector.Region != f.Region || c.Selector.ResourceType == "" || c.Selector.ResourceType != f.ResourceType {
 		return false
 	}
 	for key, value := range c.Selector.Tags {

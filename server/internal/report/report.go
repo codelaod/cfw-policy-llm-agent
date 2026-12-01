@@ -272,7 +272,7 @@ func BuildWithExecution(ctx context.Context, result domain.Result, reviews []Rev
 		return nil, ErrInvalidResult
 	}
 	if (execution.Mode != "rules_only" || execution.ModelStage != "not_requested") &&
-		(execution.Mode != "rules_and_agent" || !member(execution.ModelStage, "not_configured", "not_completed", "completed")) {
+		(execution.Mode != "rules_and_agent" || !member(execution.ModelStage, "not_configured", "not_completed", "completed", "model_skipped_round_limit", "model_skipped_usage_unknown")) {
 		return nil, ErrInvalidResult
 	}
 	return build(ctx, result, reviews, format, &execution)
@@ -495,7 +495,14 @@ func markdown(ctx context.Context, d Document) ([]byte, error) {
 	var out bytes.Buffer
 	fmt.Fprintf(&out, "# 云防火墙策略审计报告\n\n%s\n\n", d.Qualification)
 	if d.Execution != nil {
-		stageText := map[string]string{"not_requested": "仅规则模式；未请求模型。", "not_configured": "模型未配置或未获授权，模型阶段未执行；规则结果保留。", "not_completed": "模型阶段未完成；已保存规则结果保留。", "completed": "模型阶段流程已结束；模型补充仍需人工核实。"}[d.Execution.ModelStage]
+		stageText := map[string]string{
+			"not_requested":               "仅规则模式；未请求模型。",
+			"not_configured":              "模型未配置或未获授权，模型阶段未执行；规则结果保留。",
+			"not_completed":               "模型阶段未完成；已保存规则结果保留。",
+			"completed":                   "模型阶段流程已结束；模型补充仍需人工核实。",
+			"model_skipped_round_limit":   "任务的 Agent 轮数已用完。本段已执行规则检查并保存结果。",
+			"model_skipped_usage_unknown": "任务已用的 Agent 轮数无法确认。本段已执行规则检查并保存结果。",
+		}[d.Execution.ModelStage]
 		fmt.Fprintf(&out, "执行模式：%s。%s\n\n", d.Execution.Mode, stageText)
 		if d.Execution.Workload != nil {
 			w := d.Execution.Workload

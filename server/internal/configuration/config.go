@@ -77,7 +77,7 @@ func fields() map[string]field {
 		add("bool", key, "false")
 	}
 	for key, value := range map[string]string{
-		"CFW_MODEL_TIMEOUT_SECONDS": "30", "CFW_MODEL_MAX_OUTPUT_TOKENS": "512",
+		"CFW_MODEL_TIMEOUT_SECONDS": strconv.Itoa(workload.DefaultModelTimeoutSeconds), "CFW_MODEL_MAX_OUTPUT_TOKENS": "0",
 		"CFW_CLOUD_TIMEOUT_SECONDS":                   "30",
 		"CFW_FRESHNESS_CONFIGURATION_MAX_AGE_SECONDS": "900", "CFW_FRESHNESS_METADATA_MAX_AGE_SECONDS": "3600",
 	} {
@@ -90,9 +90,10 @@ func fields() map[string]field {
 	} {
 		add("array", key, value)
 	}
-	add("int", "CFW_TASK_TIMEOUT_SECONDS", "240")
-	add("int", "CFW_QUEUE_TIMEOUT_SECONDS", "120")
-	add("int", "CFW_AGENT_MAX_ROUNDS", "6")
+	defaults := workload.Default("audit")
+	add("int", "CFW_TASK_TIMEOUT_SECONDS", strconv.Itoa(defaults.ExecutionSeconds))
+	add("int", "CFW_QUEUE_TIMEOUT_SECONDS", strconv.Itoa(defaults.QueueSeconds))
+	add("int", "CFW_AGENT_MAX_ROUNDS", strconv.Itoa(defaults.MaxRounds))
 	return m
 }
 

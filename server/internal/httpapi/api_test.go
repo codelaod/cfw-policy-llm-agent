@@ -122,7 +122,7 @@ type harness struct {
 	client *http.Client
 }
 
-func newHarness(t *testing.T, run app.RunFunc) *harness {
+func newHarness(t *testing.T, run app.RunFunc, probe ...bool) *harness {
 	t.Helper()
 	store, err := storage.Open(filepath.Join(t.TempDir(), "synthetic.sqlite"), true)
 	if err != nil {
@@ -130,6 +130,9 @@ func newHarness(t *testing.T, run app.RunFunc) *harness {
 	}
 	engine := app.New(store, run)
 	router, err := httpapi.New(engine, testToken)
+	if len(probe) > 0 && probe[0] {
+		router, err = httpapi.NewProbeTestRouter(engine, testToken)
+	}
 	if err != nil {
 		_ = store.Close()
 		t.Fatal(err)
@@ -148,7 +151,7 @@ func newHarness(t *testing.T, run app.RunFunc) *harness {
 }
 
 func TestShutdownRejectsNewExecutionAdmission(t *testing.T) {
-	h := newHarness(t, func(context.Context, storage.Job) error { return nil })
+	h := newHarness(t, func(context.Context, storage.Job) error { return nil }, true)
 	h.engine.Stop()
 	status, body := h.request(t, http.MethodPost, "/api/v1/e0/jobs", `{"conversation_id":"after-stop","client_request_id":"after-stop"}`)
 	if status != http.StatusServiceUnavailable || !bytes.Contains(body, []byte("SERVER_STOPPING")) {
@@ -247,7 +250,7 @@ func assertError(t *testing.T, status int, body []byte, wantStatus int, wantCode
 
 func TestThreeConversationsOverlapAndFourthWaits(t *testing.T) {
 	mock := newLocalMock(t)
-	h := newHarness(t, mock.run)
+	h := newHarness(t, mock.run, true)
 	jobs := make([]storage.Job, 0, 4)
 	for i := range 3 {
 		jobs = append(jobs, h.create(t, fmt.Sprintf("conversation_%d", i), fmt.Sprintf("request_%d", i)))
@@ -314,7 +317,7 @@ func TestThreeConversationsOverlapAndFourthWaits(t *testing.T) {
 
 func TestConcurrentIdempotencyAndConversationConflict(t *testing.T) {
 	mock := newLocalMock(t)
-	h := newHarness(t, mock.run)
+	h := newHarness(t, mock.run, true)
 	type result struct {
 		status int
 		body   []byte
@@ -381,7 +384,7 @@ func TestConcurrentIdempotencyAndConversationConflict(t *testing.T) {
 
 func TestSSEFlushDisconnectAndPersistedReplay(t *testing.T) {
 	mock := newLocalMock(t)
-	h := newHarness(t, mock.run)
+	h := newHarness(t, mock.run, true)
 	job := h.create(t, "stream_conversation", "stream_request")
 	if got := mock.next(t); got.ID != job.ID {
 		t.Fatal("unexpected physical call")
@@ -502,7 +505,7 @@ func parseSSE(t *testing.T, body []byte) []storage.Event {
 
 func TestCancellationIsIsolatedAndTerminal(t *testing.T) {
 	mock := newLocalMock(t)
-	h := newHarness(t, mock.run)
+	h := newHarness(t, mock.run, true)
 	first := h.create(t, "cancel_first", "cancel_request_first")
 	second := h.create(t, "cancel_second", "cancel_request_second")
 	for range 2 {

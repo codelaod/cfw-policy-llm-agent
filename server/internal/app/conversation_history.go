@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -76,8 +77,18 @@ func (s *IntentService) selectedReport(ctx context.Context, conversation, ref st
 
 func historicalReply(r storage.ReportRecord, a storage.AuditRecord, finding string) string {
 	out := fmt.Sprintf("以下引用固定报告 %s 的原始证据，采集／构造时点 %s；没有查询当前云配置。\n", r.ID, a.Input.CollectedAt)
+	findings := append([]storage.FindingRecord(nil), a.Findings...)
+	order := map[string]int{"fail": 0, "needs_confirmation": 1, "insufficient_data": 2, "unsupported": 3, "pass": 4, "not_applicable": 5}
+	labels := map[string]string{"fail": "不符合", "needs_confirmation": "需确认", "insufficient_data": "信息不足", "unsupported": "不支持", "pass": "通过", "not_applicable": "不适用"}
+	sort.SliceStable(findings, func(i, j int) bool {
+		left, right := findings[i].Finding, findings[j].Finding
+		if left.Verdict != right.Verdict {
+			return order[string(left.Verdict)] < order[string(right.Verdict)]
+		}
+		return left.RemediationPriority < right.RemediationPriority
+	})
 	seen := 0
-	for _, f := range a.Findings {
+	for _, f := range findings {
 		if finding != "" && finding != f.ID && finding != f.Finding.ID {
 			continue
 		}
@@ -86,7 +97,11 @@ func historicalReply(r storage.ReportRecord, a storage.AuditRecord, finding stri
 		}
 		seen++
 		basis := f.Finding
-		out += fmt.Sprintf("%s：%s；%s。证据：%s。\n", basis.RuleID, basis.Verdict, basis.Summary, strings.Join(basis.EvidenceRefs, "、"))
+		out += fmt.Sprintf("%s · %s。%s。", basis.RuleID, labels[string(basis.Verdict)], strings.TrimRight(basis.Summary, "。"))
+		if finding != "" && len(basis.EvidenceRefs) > 0 {
+			out += "证据：" + strings.Join(basis.EvidenceRefs, "、") + "。"
+		}
+		out += "\n"
 		if len(basis.Limitations) > 0 {
 			out += "限制：" + strings.Join(basis.Limitations, "、") + "。\n"
 		}

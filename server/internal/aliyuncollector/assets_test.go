@@ -17,11 +17,11 @@ func internetFixture(op string, q map[string]string) (json.RawMessage, error) {
 	case "DescribeAssetList":
 		return json.RawMessage(`{"TotalCount":1,"Assets":[{"BindInstanceId":"i-one","ResourceInstanceId":"eip-one","RegionID":"cn-hangzhou","AliUid":1234567890123456,"InternetAddress":"192.0.2.10","ProtectStatus":"open"}]}`), nil
 	case "DescribeInstances":
-		return json.RawMessage(`{"NextToken":"","Instances":{"Instance":[{"InstanceId":"i-one","RegionId":"cn-hangzhou","VpcAttributes":{"VpcId":"vpc-one","PrivateIpAddress":{"IpAddress":["10.0.0.10"]}},"SecurityGroupIds":{"SecurityGroupId":["sg-one"]}}]}}`), nil
+		return json.RawMessage(`{"TotalCount":0,"NextToken":"","Instances":{"Instance":[{"InstanceId":"i-one","RegionId":"cn-hangzhou","VpcAttributes":{"VpcId":"vpc-one","PrivateIpAddress":{"IpAddress":["10.0.0.10"]}},"SecurityGroupIds":{"SecurityGroupId":["sg-one"]}}]}}`), nil
 	case "DescribeSecurityGroupAttribute":
-		return json.RawMessage(`{"SecurityGroupId":"sg-one","RegionId":"cn-hangzhou","NextToken":"","Permissions":{"Permission":[{"IpProtocol":"tcp","PortRange":"443/443","Policy":"accept","SourceCidrIp":"0.0.0.0/0"}]}}`), nil
+		return json.RawMessage(`{"SecurityGroupId":"sg-one","RegionId":"cn-hangzhou","Permissions":{"Permission":[{"IpProtocol":"tcp","PortRange":"443/443","Policy":"accept","SourceCidrIp":"0.0.0.0/0"}]}}`), nil
 	case "DescribeControlPolicy":
-		return json.RawMessage(`{"TotalCount":"1","Policys":[{"AclUuid":"acl-one","Direction":"in","SourceType":"net","Source":"0.0.0.0/0","DestinationType":"net","Destination":"192.0.2.10","DestPortType":"port","DestPort":"443","Proto":"TCP","AclAction":"accept","Release":"true","Order":1,"ApplicationNameList":["ANY"],"RepeatType":"Permanent"}]}`), nil
+		return json.RawMessage(`{"TotalCount":1,"Policys":[{"AclUuid":"acl-one","Direction":"in","SourceType":"net","Source":"0.0.0.0/0","DestinationType":"net","Destination":"192.0.2.10","DestPortType":"port","DestPort":"443","Proto":"TCP","AclAction":"accept","Release":"true","Order":1,"ApplicationNameList":["ANY"],"RepeatType":"Permanent"}]}`), nil
 	default:
 		panic(op)
 	}

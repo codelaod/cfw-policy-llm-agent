@@ -2,9 +2,18 @@ package app
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"strings"
 	"testing"
 
+	"cfw-policy-llm-agent/server/internal/agentquery"
+	"cfw-policy-llm-agent/server/internal/report"
+	"cfw-policy-llm-agent/server/internal/storage"
+
 	"cfw-policy-llm-agent/server/internal/workload"
+	"github.com/cloudwego/eino/components/model"
+	"github.com/cloudwego/eino/schema"
 )
 
 func batchDialogProfile(t *testing.T) workload.Config {
@@ -69,5 +78,76 @@ func TestDialogueBatchAcceptanceProcessesWholeSetWithDistinctSegmentEvidence(t *
 	usage, e := s.Store.AttemptUsage(context.Background(), "", parent.ID)
 	if e != nil || usage.CloudAttempts != 0 || usage.ModelAttempts != 0 {
 		t.Fatal("pinned batches made provider requests", e)
+	}
+}
+
+func TestDialogueBatchSavesRuleReportsAfterAgentRoundsRunOut(t *testing.T) {
+	ctx := context.Background()
+	s, c, _ := selectedGroupDialog(t, 3)
+	limits := workload.Default("audit")
+	limits.AssetsPerBatch, limits.MaxRounds = 2, 2
+	var err error
+	s.Plans.Workloads, err = workload.NewConfig(limits, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Plans.ModelReady = true
+	offered := goalTurn(t, s, c.ID, "offer-model-batch", "检查这些对象的入向，按完整对象集分批审计，使用模型")
+	if offered.Proposal == nil || offered.Proposal.PlanID == "" || !offered.Proposal.Effects.AllowModelRequests {
+		t.Fatal("expected a batch plan with model effects", offered.Proposal)
+	}
+	accepted, err := s.Store.AcceptIntentProposal(ctx, c.ID, offered.Proposal.ID, "accept-model-batch", s.Plans.ConfigRevision, offered.Intent.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent, found, err := s.Store.Claim(ctx)
+	if err != nil || !found || parent.ID != accepted.Job.ID {
+		t.Fatal("could not claim accepted batch", err)
+	}
+	workflow := NewWorkflow(s.Store)
+	factory := AgentModelFactoryFunc(func(ctx context.Context, jobID string) (model.BaseChatModel, error) {
+		fixture, err := appAgentFactory(false).NewModel(ctx, jobID)
+		if err != nil {
+			return nil, err
+		}
+		return &appFixtureModel{generate: func(ctx context.Context, messages []*schema.Message) (*schema.Message, error) {
+			reply, err := fixture.Generate(ctx, messages)
+			if err != nil || len(reply.ToolCalls) != 0 {
+				return reply, err
+			}
+			var output agentquery.Output
+			if err = json.Unmarshal([]byte(reply.Content), &output); err != nil {
+				return nil, err
+			}
+			output.Recommendations = []agentquery.Recommendation{}
+			content, err := json.Marshal(output)
+			if err != nil {
+				return nil, err
+			}
+			reply.Content = string(content)
+			return reply, nil
+		}}, nil
+	})
+	workflow.Agent = NewAgentService(s.Store, factory, s.Plans.ConfigRevision, nil)
+	var partial JobFailure
+	if err = workflow.Run(ctx, parent); !errors.As(err, &partial) || !partial.Partial {
+		t.Fatal("expected a partial model stage with completed rule coverage", err)
+	}
+	batch, err := s.Store.GetBatchRequest(ctx, parent.ID)
+	if err != nil || batch.Status != "partial" || len(batch.Segments) != 2 || len(batch.Covered) != 3 || len(batch.Unprocessed) != 0 || batch.Usage.ModelCalls != 2 {
+		t.Fatal("batch lost coverage or spent additional model rounds", batch, err)
+	}
+	first, second := batch.Segments[0], batch.Segments[1]
+	if first.Status != "completed" || second.Status != "partial" || second.ErrorCode != storage.BatchModelRoundsExhausted || second.Manifest == nil || second.AuditRef == "" || second.ReportRef == "" {
+		t.Fatal("remaining segment did not persist its rule report", first.Status, second)
+	}
+	stored, err := s.Store.GetReport(ctx, second.ReportRef)
+	var doc report.Document
+	if err != nil || json.Unmarshal(stored.Content, &doc) != nil || doc.Execution == nil || doc.Execution.ModelStage != "model_skipped_round_limit" || doc.Agent != nil {
+		t.Fatal("saved report lost the skip reason", err, doc.Execution)
+	}
+	markdown, err := NewAuditService(s.Store).Report(ctx, second.AuditRef, "markdown", "batch-markdown")
+	if err != nil || !strings.Contains(string(markdown.Content), "任务的 Agent 轮数已用完") {
+		t.Fatal("report export lost the skip reason", err)
 	}
 }

@@ -148,7 +148,9 @@ func (s *AuditService) Report(ctx context.Context, auditID, format, key string) 
 	execution := report.Execution{Workload: &plan.Workload, Mode: plan.Mode, ModelStage: "not_requested", JobStatus: job.Status}
 	if plan.Mode == "rules_and_agent" {
 		execution.ModelStage = "not_completed"
-		if job.ErrorCode == "MODEL_NOT_CONFIGURED" {
+		if plan.ModelSkipCode != "" {
+			execution.ModelStage = batchModelSkipStage(plan.ModelSkipCode)
+		} else if job.ErrorCode == "MODEL_NOT_CONFIGURED" {
 			execution.ModelStage = "not_configured"
 		}
 		agent, e := s.Store.GetJobAgentResult(ctx, job.ID)

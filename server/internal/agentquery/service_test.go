@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -200,6 +201,28 @@ func TestFinalLedgerAndCandidateOnlyContracts(t *testing.T) {
 	if _, e := s.ValidateFinal(string(raw)); e != nil {
 		t.Fatal("valid candidate rejected", e)
 	}
+	t.Run("longer grounded result", func(t *testing.T) {
+		output := valid
+		output.Explanation = strings.Repeat("固定观测支持下列逐项建议，业务用途仍需确认。", 100)
+		output.Recommendations = make([]Recommendation, 24)
+		output.Questions = make([]string, 12)
+		for i := range output.Recommendations {
+			rec := valid.Recommendations[0]
+			rec.Impact = strings.Repeat("业务要求会影响核对依据。", 64)
+			output.Recommendations[i] = rec
+		}
+		for i := range output.Questions {
+			output.Questions[i] = "请核对已确认的用途和访问来源。"
+		}
+		body, err := json.Marshal(output)
+		if err != nil || len(body) <= 32<<10 {
+			t.Fatal("test did not cross the old result size limit", len(body), err)
+		}
+		got, err := s.NormalizeModelFinal(string(body))
+		if err != nil || !reflect.DeepEqual(got, output) {
+			t.Fatal("valid result was blocked or lost content", err)
+		}
+	})
 	for _, mode := range []string{"foreign-scope", "source-upgrade", "version", "fake-evidence", "fake-finding", "unreturned-business", "literal-ip", "url", "sdk", "confirmed-field", "missing-impact"} {
 		t.Run(mode, func(t *testing.T) {
 			b, _ := json.Marshal(valid)
@@ -243,6 +266,38 @@ func TestFinalLedgerAndCandidateOnlyContracts(t *testing.T) {
 		t.Fatal("foreign identity retained", e)
 	}
 }
+func TestNormalizeModelFinalKeepsIndependentGroundedItems(t *testing.T) {
+	s, in, result, v := queryCase(t, "internet-in")
+	asset := invoke(t, s, "get_asset_context", "asset_ref", v.Assets[0])
+	partition := invoke(t, s, "get_partition_context", "scope_ref", v.ScopeRef)
+	s.BeginTurn()
+	role := RoleCandidate{AssetRef: v.Assets[0], Role: "web", SupportingEvidence: []string{data(asset)["evidence_ref"].(string)},
+		Unknowns: []string{"实际监听待核对"}, Questions: []string{"请确认服务用途"}}
+	ungroundedRole := role
+	ungroundedRole.SupportingEvidence = stringItems(partition["evidence_refs"])
+	rec := Recommendation{Kind: "confirm_information", TargetKind: "asset", TargetRef: v.Assets[0], BasisKind: "unknown_followup",
+		EvidenceRefs: role.SupportingEvidence, Action: "confirm_intent", Conditions: []string{"需要业务确认"}, Impact: "影响规则解释", ManualNextStep: "核对访问要求"}
+	ungroundedRec := rec
+	ungroundedRec.EvidenceRefs = []string{"evidence_unknown"}
+	draft := Output{ScopeRef: v.ScopeRef, RuleVersion: v.RuleVersion, SourceKind: v.SourceKind, AssessmentBasis: v.AssessmentBasis,
+		Explanation: "这是模型草稿中的解释。", Roles: []RoleCandidate{ungroundedRole, role}, Recommendations: []Recommendation{rec, ungroundedRec}, Questions: []string{"需要核对哪些业务要求"}}
+	if _, err := s.ValidateFinal(MarshalOutput(draft)); !errors.Is(err, ErrFinal) {
+		t.Fatal("strict validation accepted an ungrounded draft", err)
+	}
+	output, err := s.NormalizeModelFinal(MarshalOutput(draft))
+	if err != nil || !reflect.DeepEqual(output.Roles, []RoleCandidate{role}) || !reflect.DeepEqual(output.Recommendations, []Recommendation{rec}) ||
+		!reflect.DeepEqual(output.Questions, draft.Questions) || output.Explanation == draft.Explanation || !strings.Contains(output.Explanation, "已省略") {
+		t.Fatalf("failed to retain safe items and discard unsupported claims: %+v %v", output, err)
+	}
+	if err := ValidateBoundOutput(in, &result, output, s.LocalBindings()); err != nil {
+		t.Fatal("normalized output failed persistence validation", err)
+	}
+	draft.ScopeRef = "scope-outside-task"
+	if _, err := s.NormalizeModelFinal(MarshalOutput(draft)); !errors.Is(err, ErrFinal) {
+		t.Fatal("normalization accepted an out-of-scope envelope", err)
+	}
+}
+
 func TestPolicyChangesUseReturnedConfirmedSetsAndCorrectFinding(t *testing.T) {
 	s, in, result, v := queryCase(t, "internet-in")
 	s.BeginTurn()

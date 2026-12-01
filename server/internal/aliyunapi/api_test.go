@@ -204,6 +204,33 @@ func TestNoSDKRetryAndControlledErrorProjection(t *testing.T) {
 		t.Fatal("SDK retry or private error escaped", e, calls.Load())
 	}
 }
+func TestInterruptedCloudReadRetriesWithDistinctAttemptRecords(t *testing.T) {
+	var policyCalls atomic.Int32
+	r, ledger := readerFixture(t, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if action(req) == "GetCallerIdentity" {
+			identity(w)
+			return
+		}
+		if policyCalls.Add(1) == 1 {
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			_ = conn.Close()
+			return
+		}
+		io.WriteString(w, `{"Policys":[],"TotalCount":"0"}`)
+	}))
+	if err := r.VerifyIdentity(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	body, err := r.Read(context.Background(), "DescribeControlPolicy", map[string]string{"Direction": "in", "CurrentPage": "1", "PageSize": "50"})
+	if err != nil || !json.Valid(body) || policyCalls.Load() != 2 || ledger.reserved != 3 || ledger.recorded != 3 {
+		t.Fatalf("expected a successful read after one interruption, calls=%d ledger=%+v err=%v", policyCalls.Load(), ledger, err)
+	}
+}
+
 func TestCancellationReachesActualHTTP(t *testing.T) {
 	started := make(chan struct{})
 	cancelled := make(chan struct{})

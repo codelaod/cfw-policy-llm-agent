@@ -3,6 +3,8 @@ package audit
 import (
 	"context"
 	"time"
+
+	"cfw-policy-llm-agent/server/internal/workload"
 )
 
 type ExecutionLimits struct {
@@ -14,7 +16,11 @@ type ExecutionLimits struct {
 type executionLimitKey struct{}
 
 func DefaultExecutionLimits() ExecutionLimits {
-	return ExecutionLimits{MaxAssets: 50, MaxPolicies: 1000, MaxQueryCells: MaxQueryCells, Timeout: 20 * time.Second}
+	defaults := workload.Default("audit")
+	return ExecutionLimits{
+		MaxAssets: defaults.AssetsPerBatch, MaxPolicies: defaults.MaxPolicies,
+		MaxQueryCells: defaults.MaxQueryCells, Timeout: 20 * time.Second,
+	}
 }
 
 // WithExecutionLimits binds one validated server-owned protection policy. Zero

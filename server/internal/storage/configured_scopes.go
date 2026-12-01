@@ -114,6 +114,26 @@ func validateCloudPlan(tx *gorm.DB, p ExecutionPlan) error {
 		return ErrInputInvalid
 	}
 	intent := domain.Input{Scope: p.PreparedInput.Scope, Selection: p.PreparedInput.Selection, Baseline: p.PreparedInput.Baseline}
+	if len(p.PreparedInput.Assets) > 0 {
+		if p.Kind != "collect" || scope.Boundary != "internet" || intent.Selection.Kind != "assets" || len(p.PreparedInput.Assets) != len(intent.Selection.AssetIDs) {
+			return ErrInputInvalid
+		}
+		grant, err := activeConnectionGrant(tx, p.DataSourceID, p.ConfigRevision)
+		if err != nil {
+			return err
+		}
+		if grant.AccountRef != scope.AccountRef || grant.ControlPlaneRef != scope.ControlPlaneRef || !containsPrepared(grant.Boundaries, scope.Boundary+"/"+scope.Direction) {
+			return ErrInputInvalid
+		}
+		for i, asset := range p.PreparedInput.Assets {
+			id := intent.Selection.AssetIDs[i]
+			resource := PreparedResource{ResourceID: id, Region: asset.Region, ResourceType: "ecs"}
+			if !containsPrepared(grant.Regions, resource.Region) || len(grant.AssetIDs) > 0 && !containsPrepared(grant.AssetIDs, id) || !preparedGrantResource(grant, resource) {
+				return ErrInputInvalid
+			}
+			intent.Assets = append(intent.Assets, domain.Asset{ID: id, ScopeRef: scope.Ref, ProviderResourceID: id, ResourceType: resource.ResourceType, Region: resource.Region})
+		}
+	}
 	if !reflect.DeepEqual(intent, p.PreparedInput) {
 		return ErrInputInvalid
 	}

@@ -9,7 +9,6 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/signal"
 	"syscall"
@@ -78,46 +77,13 @@ func runCommand(args []string, output io.Writer) error {
 		return fmt.Errorf("runtime initialization failed; check explicit settings")
 	}
 	defer modelRuntime.Close()
-	// A process-owned loopback endpoint supplies bounded artificial work. No user
-	// supplied URL, proxy environment, credential, retry, or real model is involved.
-	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		select {
-		case <-r.Context().Done():
-			return
-		case <-time.After(1200 * time.Millisecond):
-		}
-		w.Header().Set("Content-Type", "application/json")
-		io.WriteString(w, `{"source":"synthetic","status":"ok"}`)
-	}))
-	defer mock.Close()
-	transport := &http.Transport{Proxy: nil}
-	defer transport.CloseIdleConnections()
-	client := &http.Client{Transport: transport, Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	workflow := app.NewWorkflow(store)
 	workflow.Cloud = modelRuntime.Cloud
 	if modelRuntime.Factory != nil {
 		workflow.Agent = app.NewAgentService(store, modelRuntime.Factory, modelRuntime.Plans.ConfigRevision, modelRuntime.SensitiveValues)
 		workflow.Agent.ModelTimeout = selectedModel.Timeout()
 	}
-	engine := app.New(store, func(ctx context.Context, j storage.Job) error {
-		if j.Kind != "e0_probe" {
-			return workflow.Run(ctx, j)
-		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, mock.URL, nil)
-		if err != nil {
-			return err
-		}
-		res, err := client.Do(req)
-		if err != nil {
-			return fmt.Errorf("local mock failed")
-		}
-		defer res.Body.Close()
-		body, err := io.ReadAll(io.LimitReader(res.Body, 4097))
-		if err != nil || len(body) > 4096 || res.StatusCode != 200 || !json.Valid(body) {
-			return fmt.Errorf("local mock protocol failed")
-		}
-		return nil
-	})
+	engine := app.New(store, workflow.Run)
 	privateValues := append([]string{token}, modelRuntime.SensitiveValues...)
 	if workflow.Agent != nil {
 		workflow.Agent.SensitiveValues = privateValues

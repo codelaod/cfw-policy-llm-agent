@@ -36,7 +36,12 @@ export function createConversationController(workspace: PlanningWorkspace, forma
   const editor = computed(() => editorFor(workspace.conversationID.value || 'new'))
   const currentJob = computed(() => workspace.jobs.value.find(job => job.conversation_id === workspace.conversationID.value && !isTerminal(job.status)) ?? null)
   const proposal = computed(() => workspace.currentIntent.value?.proposal ?? null)
-  const optionsChanged = computed(() => { const intent = workspace.currentIntent.value; return !!intent && (editor.value.mode !== intent.mode || editor.value.dataPolicy !== intent.data_policy.mode || editor.value.dataPolicy === 'pinned_snapshot' && intent.data_policy.snapshot_id !== workspace.snapshotID.value) })
+  const optionsChanged = computed(() => {
+    const intent = workspace.currentIntent.value, current = editor.value
+    if (!intent) return false
+    const snapshotChanged = current.dataPolicyEdited && current.dataPolicy === 'pinned_snapshot' && intent.data_policy.snapshot_id !== workspace.snapshotID.value
+    return current.mode !== intent.mode || current.dataPolicy !== intent.data_policy.mode || snapshotChanged
+  })
   const canAccept = computed(() => !editor.value.busy && !currentJob.value && !optionsChanged.value && canAcceptProposal(workspace.currentIntent.value) && !editor.value.turn.pendingBody && !editor.value.choice.pendingBody)
   function failure(current: ConversationEditor, cause: unknown, mutation?: Mutation<unknown, unknown>) {
     if (cause instanceof ApiError && cause.code === 'CREDENTIAL_IN_PAYLOAD') { current.text = ''; mutation?.discard(); current.error = '检测到可能凭据，原内容已清除；旧目标仍保留。请通过受控配置入口提供凭据。'; return }
@@ -73,6 +78,15 @@ export function createConversationController(workspace: PlanningWorkspace, forma
     try {
       let body = current.turn.pendingBody
       if (!body) {
+        let dataPolicy: ConversationDataPolicy | undefined
+        if (current.dataPolicyEdited) {
+          dataPolicy = { mode: current.dataPolicy }
+          if (current.dataPolicy === 'pinned_snapshot') {
+            const snapshotID = workspace.snapshotID.value
+            if (!snapshotID) throw new Error('固定历史资料需要先在资料视图选择已保存的输入。')
+            dataPolicy.snapshot_id = snapshotID
+          }
+        }
         let conversation = workspace.currentConversation.value
         if (!conversation || conversation.archived) {
           conversation = await createStoredConversation()
@@ -89,11 +103,6 @@ export function createConversationController(workspace: PlanningWorkspace, forma
           }
           if (workspace.conversationID.value !== conversation.id) { current.error = '新会话已保存，原目标尚未发送。请明确打开此会话并核对后再发送。'; return }
           current.busy = true
-        }
-        let dataPolicy: ConversationDataPolicy | undefined
-        if (current.dataPolicyEdited || current.dataPolicy === 'pinned_snapshot') {
-          dataPolicy = { mode: current.dataPolicy }
-          if (current.dataPolicy === 'pinned_snapshot') { if (!workspace.snapshotID.value) throw new Error('固定历史资料需要先在资料视图选择已保存的输入。'); dataPolicy.snapshot_id = workspace.snapshotID.value }
         }
         body = { conversation_id: conversation.id, request: { client_turn_id: crypto.randomUUID(), text: raw.trim(), ...(current.modeEdited ? { mode: current.mode } : {}), ...(dataPolicy ? { data_policy: dataPolicy } : {}), ...(workspace.currentIntent.value ? { expected_revision: workspace.currentIntent.value.revision } : {}) } }
 

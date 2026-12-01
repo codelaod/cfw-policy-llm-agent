@@ -80,7 +80,7 @@ function agentRecord(value: unknown, jobID: string): AgentRecord {
 export class WorkspaceClient {
   readonly transport: ApiClient
   private readonly authRequired?: () => void
-  constructor(token: () => string, authRequired?: () => void) { this.transport = new ApiClient(token, '/jobs'); this.authRequired = authRequired }
+  constructor(token: () => string, authRequired?: () => void) { this.transport = new ApiClient(token); this.authRequired = authRequired }
   async json<T>(path: string, init: RequestInit = {}): Promise<T> {
     const scope = abortScope([init.signal], 15000)
     try {
@@ -193,11 +193,15 @@ export class WorkspaceClient {
     if (!value.action_id || !Number.isSafeInteger(value.review_revision) || !value.saved_at) throw new ProtocolError('未能核实审阅已保存。')
     return value
   }
-  async reports(offset = 0) { return page<ReportRecord>(await this.json(`/reports?offset=${offset}&limit=100`)) }
+  async reports(offset = 0, auditID = '') {
+    const query = new URLSearchParams({ offset: String(offset), limit: '100' })
+    if (auditID) query.set('audit_id', auditID)
+    return page<ReportRecord>(await this.json(`/reports?${query}`))
+  }
   async report(id: string) { return hasID<ReportRecord>(await this.json(`/reports/${encodeURIComponent(id)}`)) }
   async createReport(auditID: string, format: 'json' | 'markdown', key: string) { return hasID<ReportRecord>(await this.post('/reports', { audit_id: auditID, format }, key)) }
   async reportContent(id: string): Promise<Blob> { const scope = abortScope([], 15000); try { const response = await this.transport.request(`/reports/${encodeURIComponent(id)}/content`, { signal: scope.signal }, 0); return await response.blob() } catch (error) { if (error instanceof ApiError && error.status === 401) this.authRequired?.(); throw error } finally { scope.dispose() } }
-  recheck(jobID: string, snapshotID: string, conversationID: string) { return this.post<ExecutionPlan>(`/audits/${encodeURIComponent(jobID)}/rechecks`, { snapshot_id: snapshotID, conversation_id: conversationID, reuse_evaluation_at: true }) }
+  recheck(jobID: string, snapshotID: string, conversationID?: string) { return this.post<ExecutionPlan>(`/audits/${encodeURIComponent(jobID)}/rechecks`, { snapshot_id: snapshotID, conversation_id: conversationID, reuse_evaluation_at: true }) }
   async createDraft(snapshotID: string, assets: string[]) { return draft(await this.post('/profile-drafts', { snapshot_id: snapshotID, asset_ids: assets })) }
   async draft(id: string) { return draft(await this.json(`/profile-drafts/${encodeURIComponent(id)}`)) }
   async draftCurrentBase(id: string) { return draftBase(await this.json(`/profile-drafts/${encodeURIComponent(id)}/current-base`),id) }

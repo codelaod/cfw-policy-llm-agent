@@ -242,3 +242,17 @@
 .cloud-accepted-plan { margin-top: 24px; padding-top: 24px; border-top: 1px solid #e2e8f0; }
 .cloud-observations, .cloud-limitations, .cloud-usage { margin-top: 24px; }
 .cloud-semantic-hash { display: block; max-width: 22ch; overflow-wrap: anywhere; }
+
+.report-actions{display:flex;align-items:center;flex-wrap:wrap;gap:10px 16px;margin-bottom:16px}
+.reports-layout{grid-template-areas:"versions detail"}
+.report-detail{grid-area:detail}
+.report-list{grid-area:versions}
+.recheck-section{margin-bottom:16px}
+.recheck-section>label{margin:14px 0 5px}
+.recheck-section>select{max-width:100%;margin-bottom:10px}
+.finding-evidence>summary{cursor:pointer;font-weight:600;color:#047857}
+.finding-evidence[open]>summary{margin-bottom:12px}
+@media(max-width:1000px){
+  .reports-layout{grid-template-areas:"versions" "detail"}
+  .reports-layout:has(.report-meta){grid-template-areas:"detail" "versions"}
+}

@@ -789,7 +789,7 @@
                 "tags": [
                     "Workspace"
                 ],
-                "summary": "Read explicit local collection choices; never checks credentials or calls a provider",
+                "summary": "Read local collection choices from configuration and observed resources",
                 "parameters": [
                     {
                         "type": "string",
@@ -823,360 +823,9 @@
                         "schema": {
                             "$ref": "#/definitions/httpapi.Error"
                         }
-                    }
-                }
-            }
-        },
-        "/e0/jobs": {
-            "post": {
-                "security": [
-                    {
-                        "AppToken": []
-                    }
-                ],
-                "consumes": [
-                    "application/json"
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "E0"
-                ],
-                "summary": "Start a synthetic local E0 probe; never a business audit",
-                "parameters": [
-                    {
-                        "description": "Synthetic conversation and idempotency identifiers",
-                        "name": "request",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/httpapi.CreateJob"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "Same input replay",
-                        "schema": {
-                            "$ref": "#/definitions/storage.Job"
-                        }
                     },
-                    "202": {
-                        "description": "Accepted",
-                        "schema": {
-                            "$ref": "#/definitions/storage.Job"
-                        }
-                    },
-                    "401": {
-                        "description": "Unauthorized",
-                        "schema": {
-                            "$ref": "#/definitions/httpapi.Error"
-                        }
-                    },
-                    "403": {
-                        "description": "Forbidden",
-                        "schema": {
-                            "$ref": "#/definitions/httpapi.Error"
-                        }
-                    },
-                    "409": {
-                        "description": "Conflict",
-                        "schema": {
-                            "$ref": "#/definitions/httpapi.Error"
-                        }
-                    },
-                    "422": {
-                        "description": "Unprocessable Entity",
-                        "schema": {
-                            "$ref": "#/definitions/httpapi.Error"
-                        }
-                    },
-                    "429": {
-                        "description": "Too Many Requests",
-                        "schema": {
-                            "$ref": "#/definitions/httpapi.Error"
-                        }
-                    },
-                    "503": {
-                        "description": "Service Unavailable",
-                        "schema": {
-                            "$ref": "#/definitions/httpapi.Error"
-                        }
-                    }
-                }
-            }
-        },
-        "/e0/jobs/{id}": {
-            "get": {
-                "security": [
-                    {
-                        "AppToken": []
-                    }
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "E0"
-                ],
-                "summary": "Get a persisted task and its view_seq",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Task ID",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/storage.Job"
-                        }
-                    },
-                    "401": {
-                        "description": "Unauthorized",
-                        "schema": {
-                            "$ref": "#/definitions/httpapi.Error"
-                        }
-                    },
-                    "403": {
-                        "description": "Forbidden",
-                        "schema": {
-                            "$ref": "#/definitions/httpapi.Error"
-                        }
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/httpapi.Error"
-                        }
-                    },
-                    "503": {
-                        "description": "Service Unavailable",
-                        "schema": {
-                            "$ref": "#/definitions/httpapi.Error"
-                        }
-                    }
-                }
-            }
-        },
-        "/e0/jobs/{id}/cancel": {
-            "post": {
-                "security": [
-                    {
-                        "AppToken": []
-                    }
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "E0"
-                ],
-                "summary": "Explicitly cancel a task (disconnecting observation does not cancel)",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Task ID",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/storage.Job"
-                        }
-                    },
-                    "401": {
-                        "description": "Unauthorized",
-                        "schema": {
-                            "$ref": "#/definitions/httpapi.Error"
-                        }
-                    },
-                    "403": {
-                        "description": "Forbidden",
-                        "schema": {
-                            "$ref": "#/definitions/httpapi.Error"
-                        }
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/httpapi.Error"
-                        }
-                    },
-                    "503": {
-                        "description": "Service Unavailable",
-                        "schema": {
-                            "$ref": "#/definitions/httpapi.Error"
-                        }
-                    }
-                }
-            }
-        },
-        "/e0/jobs/{id}/events": {
-            "get": {
-                "security": [
-                    {
-                        "AppToken": []
-                    }
-                ],
-                "produces": [
-                    "application/json"
-                ],
-                "tags": [
-                    "E0"
-                ],
-                "summary": "Read a consistent persisted event page; no execution side effects",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Task ID",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "type": "integer",
-                        "default": 0,
-                        "description": "Nonnegative decimal safe integer, no greater than last_seq",
-                        "name": "after_seq",
-                        "in": "query"
-                    },
-                    {
-                        "type": "integer",
-                        "default": 100,
-                        "description": "Page size 1..100",
-                        "name": "limit",
-                        "in": "query"
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/storage.EventPage"
-                        }
-                    },
-                    "401": {
-                        "description": "Unauthorized",
-                        "schema": {
-                            "$ref": "#/definitions/httpapi.Error"
-                        }
-                    },
-                    "403": {
-                        "description": "Forbidden",
-                        "schema": {
-                            "$ref": "#/definitions/httpapi.Error"
-                        }
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/httpapi.Error"
-                        }
-                    },
-                    "422": {
-                        "description": "Unprocessable Entity",
-                        "schema": {
-                            "$ref": "#/definitions/httpapi.Error"
-                        }
-                    },
-                    "503": {
-                        "description": "Service Unavailable",
-                        "schema": {
-                            "$ref": "#/definitions/httpapi.Error"
-                        }
-                    }
-                }
-            }
-        },
-        "/e0/jobs/{id}/events/stream": {
-            "get": {
-                "security": [
-                    {
-                        "AppToken": []
-                    }
-                ],
-                "description": "See events.schema.json and the SSE contract. Lifetime 120s, heartbeat 15s, per-write deadline 10s. No model token streaming.",
-                "produces": [
-                    "text/event-stream"
-                ],
-                "tags": [
-                    "E0"
-                ],
-                "summary": "Observe committed task events; reconnect only reads persisted history",
-                "parameters": [
-                    {
-                        "type": "string",
-                        "description": "Task ID",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "type": "integer",
-                        "default": 0,
-                        "description": "Last contiguous seq, nonnegative safe integer",
-                        "name": "after_seq",
-                        "in": "query"
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "SSE frames (id=seq, event=type, data=complete event JSON)",
-                        "schema": {
-                            "type": "string"
-                        },
-                        "headers": {
-                            "X-Subscription-Lifetime-Seconds": {
-                                "type": "integer",
-                                "description": "120"
-                            }
-                        }
-                    },
-                    "204": {
-                        "description": "Terminal job cursor already at event tail"
-                    },
-                    "401": {
-                        "description": "Unauthorized",
-                        "schema": {
-                            "$ref": "#/definitions/httpapi.Error"
-                        }
-                    },
-                    "403": {
-                        "description": "Forbidden",
-                        "schema": {
-                            "$ref": "#/definitions/httpapi.Error"
-                        }
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/httpapi.Error"
-                        }
-                    },
-                    "422": {
-                        "description": "Unprocessable Entity",
-                        "schema": {
-                            "$ref": "#/definitions/httpapi.Error"
-                        }
-                    },
-                    "429": {
-                        "description": "Too Many Requests",
-                        "schema": {
-                            "$ref": "#/definitions/httpapi.Error"
-                        }
-                    },
-                    "503": {
-                        "description": "Service Unavailable",
+                    "500": {
+                        "description": "Internal Server Error",
                         "schema": {
                             "$ref": "#/definitions/httpapi.Error"
                         }
@@ -1494,9 +1143,6 @@
                 "produces": [
                     "application/json"
                 ],
-                "tags": [
-                    "E0"
-                ],
                 "summary": "Read local offline service status (no outbound requests)",
                 "responses": {
                     "200": {
@@ -1649,9 +1295,6 @@
                 "produces": [
                     "application/json"
                 ],
-                "tags": [
-                    "E0"
-                ],
                 "summary": "Get a persisted task and its view_seq",
                 "parameters": [
                     {
@@ -1706,9 +1349,6 @@
                 "produces": [
                     "application/json"
                 ],
-                "tags": [
-                    "E0"
-                ],
                 "summary": "Explicitly cancel a task (disconnecting observation does not cancel)",
                 "parameters": [
                     {
@@ -1762,9 +1402,6 @@
                 ],
                 "produces": [
                     "application/json"
-                ],
-                "tags": [
-                    "E0"
                 ],
                 "summary": "Read a consistent persisted event page; no execution side effects",
                 "parameters": [
@@ -1840,9 +1477,6 @@
                 "description": "See events.schema.json and the SSE contract. Lifetime 120s, heartbeat 15s, per-write deadline 10s. No model token streaming.",
                 "produces": [
                     "text/event-stream"
-                ],
-                "tags": [
-                    "E0"
                 ],
                 "summary": "Observe committed task events; reconnect only reads persisted history",
                 "parameters": [
@@ -3645,6 +3279,9 @@
                 "mode": {
                     "type": "string"
                 },
+                "model_skip_code": {
+                    "type": "string"
+                },
                 "policy_scope_ref": {
                     "type": "string"
                 },
@@ -4948,21 +4585,6 @@
                     "type": "string"
                 },
                 "title": {
-                    "type": "string"
-                }
-            }
-        },
-        "httpapi.CreateJob": {
-            "type": "object",
-            "required": [
-                "client_request_id",
-                "conversation_id"
-            ],
-            "properties": {
-                "client_request_id": {
-                    "type": "string"
-                },
-                "conversation_id": {
                     "type": "string"
                 }
             }

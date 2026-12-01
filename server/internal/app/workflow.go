@@ -136,7 +136,16 @@ func (w *Workflow) Run(ctx context.Context, job storage.Job) error {
 		}
 	}
 	if plan.Mode == "rules_and_agent" {
-		if w.Agent == nil || !plan.EffectCeiling.AllowModelRequests {
+		switch {
+		case plan.ModelSkipCode != "":
+			execution.ModelStage = batchModelSkipStage(plan.ModelSkipCode)
+			if partialCode == "" {
+				partialCode = plan.ModelSkipCode
+			}
+			if err = w.Store.AppendJobEvent(ctx, job.ID, "stage_changed", map[string]any{"phase": "L3", "stage": execution.ModelStage}); err != nil {
+				return workflowFailure(ctx, "STAGE_SAVE_FAILED", true)
+			}
+		case w.Agent == nil || !plan.EffectCeiling.AllowModelRequests:
 			execution.ModelStage = "not_configured"
 			if partialCode == "" {
 				partialCode = "MODEL_NOT_CONFIGURED"
@@ -144,7 +153,7 @@ func (w *Workflow) Run(ctx context.Context, job storage.Job) error {
 			if err = w.Store.AppendJobEvent(ctx, job.ID, "stage_changed", map[string]any{"phase": "L3", "stage": "model_not_configured"}); err != nil {
 				return workflowFailure(ctx, "STAGE_SAVE_FAILED", true)
 			}
-		} else {
+		default:
 			if err = w.Store.AppendJobEvent(ctx, job.ID, "stage_changed", map[string]any{"phase": "L3", "stage": "agent_started"}); err != nil {
 				return workflowFailure(ctx, "STAGE_SAVE_FAILED", true)
 			}

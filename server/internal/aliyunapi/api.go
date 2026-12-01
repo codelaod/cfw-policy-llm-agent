@@ -173,9 +173,19 @@ func safeError(e error) error {
 	}
 	return Failure(ErrorCode(e))
 }
-func (r *Reader) Read(ctx context.Context, operation string, query map[string]string) (body json.RawMessage, err error) {
+func (r *Reader) Read(ctx context.Context, operation string, query map[string]string) (json.RawMessage, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	body, err := r.read(ctx, operation, query)
+	if ErrorCode(err) == "UPSTREAM_TRANSPORT" && ctx.Err() == nil && r.ctx.Err() == nil {
+		// An interrupted transport may be transient. A second signed read
+		// goes through the same job admission and physical attempt ledger.
+		return r.read(ctx, operation, query)
+	}
+	return body, err
+}
+
+func (r *Reader) read(ctx context.Context, operation string, query map[string]string) (body json.RawMessage, err error) {
 	defer func() {
 		if recover() != nil {
 			body = nil

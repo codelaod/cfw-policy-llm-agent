@@ -2,7 +2,7 @@
 
 基线：需求v0.6／B2、设计v0.6，G1／G2已通过。本文为该领域的现行详细设计；实际运行验收另行取证。2026-10-30已接对话意图、来源隔离资源目录、业务草稿／归属、同audit准备与分批持久结构。当前business schema 6须显式迁移；物理表、DTO和路由以源码及实际生成规范为准，逻辑实体不保证一一对应同名表。限定证据见[当前代码记录](../validation/evidence/conversation-implementation-local.md)，完整M0与真实接入尚未验收。
 
-E0保留独立的`/api/v1/e0/*`人工联调子集；当前正式业务API已按实际注册生成[实际规范](../api/README.md)。两类任务按kind隔离，不得把人工任务入口替代计划消费或业务确认。
+正式服务执行已经接受的业务计划，按实际注册生成[接口规范](../api/README.md)。早期 E0 人工探针只在调度器和事件的隔离测试中运行。
 
 E1已实现输入、原始规则／证据、审阅、固定公开报告和配置复审的Go应用／持久层，限定结果见[E1记录](../validation/evidence/e1-local.md)。E2已接业务HTTP、持久会话、确认和五视图；E3新增正式有界Agent、持久产品结果与共享物理HTTP账本，历史限定证据见[E3记录](../validation/evidence/e3-local.md)；E4新增显式云配置／采集／身份检查和云产品结果，当前切片见[E4适配记录](../validation/evidence/e4-adapters-local.md)。API规范只记录实际已注册路由，不扩大[E2记录](../validation/evidence/e2-local.md)历史结论。
 
@@ -229,7 +229,7 @@ queued→running→completed／partial／failed／cancelled；queued 取消直�
 | GET `/policy-scopes` | 当前连接已有的范围目录、缓存能力／缺口 | 纯本地，不因列出 NAT 选项就扫描账号；未知能力明确显示 |
 | POST `/execution-plans` | audit／collect／connection_check 的统一预览 | kind 为公开支持的有限枚举；本地无外呼；固定 scope／对象／效果上限／配置版本 |
 | GET `/data-sources` | 选择服务端已配置来源 | 标签／范围／本地可用性，不在线提交云密钥或自动核身份 |
-| GET `/data-sources/{id}/collection-options` | E4当前本地配置目录 | 只读configured／available／显式scope及允许资产，identity_verified=false；不调用产品或身份API |
+| GET `/data-sources/{id}/collection-options` | 本地连接配置和资源目录 | 返回配置范围和可选资产，未设额外资产白名单时使用同来源、账号与允许地域的已观测 ECS。预览固定所选 ID 和地域。GET 无外呼，identity_verified=false |
 | POST `/snapshots/import` | 有界 JSON 导入 | 服务端设置来源类型；结构失败 422／体积超限 413；不解析外部引用 |
 | GET `/snapshots`、`/snapshots/{id}` | 快照列表和完整性 | 时间、范围、分区、计数和限制；不返回私有文件路径 |
 | GET `/snapshots/{id}/assets`、`/snapshots/{id}/assets/{asset_id}` | 范围内资产与当前上下文 | 不透明 ID、关联证据／候选缺口；原始身份仅授权内部页面 |

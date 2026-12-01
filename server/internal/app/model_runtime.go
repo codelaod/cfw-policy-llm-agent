@@ -74,7 +74,7 @@ func NewRuntimeWithExecution(store *storage.Store, cfg modelconfig.Config, cloud
 			if !ok {
 				return nil, storage.ErrInputInvalid
 			}
-			runtime.Cloud.Scopes[scope.Ref] = aliyuncollector.Config{Scope: scope, ExpectedAccountID: cloud.ExpectedAccountID(), AssetRegions: assetRegions, AllowedGatewayIDs: gatewayIDs, GatewayRegions: gatewayRegions, GatewayID: binding.GatewayID, GatewayRegion: binding.Region, PageSize: 50}
+			runtime.Cloud.Scopes[scope.Ref] = aliyuncollector.Config{Scope: scope, ExpectedAccountID: cloud.ExpectedAccountID(), AssetRegions: assetRegions, AllowedGatewayIDs: gatewayIDs, GatewayRegions: gatewayRegions, GatewayID: binding.GatewayID, GatewayRegion: binding.Region}
 		}
 
 		if policy, ok := execution.DataFreshness(); ok {
@@ -87,7 +87,7 @@ func NewRuntimeWithExecution(store *storage.Store, cfg modelconfig.Config, cloud
 		for _, gateway := range cloud.Gateways() {
 			runtime.Cloud.Grant.Gateways = append(runtime.Cloud.Grant.Gateways, storage.PreparedResource{ResourceID: gateway.ID, Region: gateway.Region, ResourceType: "nat_gateway"})
 		}
-		runtime.Cloud.DiscoveryConfig = aliyuncollector.Config{SourceRef: cloud.ConnectionRef(), ExpectedAccountID: cloud.ExpectedAccountID(), AllowedRegions: cloud.Regions(), AssetRegions: assetRegions, AllowedGatewayIDs: gatewayIDs, GatewayRegions: gatewayRegions, Scope: domain.Scope{Ref: "directory_" + cloud.ConnectionRef(), Provider: "aliyun", AccountRef: cloud.AccountAlias(), ControlPlaneRef: cloud.ControlPlaneAlias()}, PageSize: 50}
+		runtime.Cloud.DiscoveryConfig = aliyuncollector.Config{SourceRef: cloud.ConnectionRef(), ExpectedAccountID: cloud.ExpectedAccountID(), AllowedRegions: cloud.Regions(), AssetRegions: assetRegions, AllowedGatewayIDs: gatewayIDs, GatewayRegions: gatewayRegions, Scope: domain.Scope{Ref: "directory_" + cloud.ConnectionRef(), Provider: "aliyun", AccountRef: cloud.AccountAlias(), ControlPlaneRef: cloud.ControlPlaneAlias()}}
 		runtime.Cloud.ResolveScope = func(boundary, direction string, resources []domain.Resource) (aliyuncollector.Config, error) {
 			if !cloud.AllowsBoundary(boundary + "/" + direction) {
 				return aliyuncollector.Config{}, ErrScopeDenied
@@ -115,7 +115,7 @@ func NewRuntimeWithExecution(store *storage.Store, cfg modelconfig.Config, cloud
 			if !found {
 				return aliyuncollector.Config{}, ErrScopeDenied
 			}
-			return aliyuncollector.Config{Scope: binding.Scope, SourceRef: cloud.ConnectionRef(), ExpectedAccountID: cloud.ExpectedAccountID(), AllowedRegions: cloud.Regions(), GatewayID: binding.GatewayID, GatewayRegion: binding.Region, AllowedGatewayIDs: gatewayIDs, GatewayRegions: gatewayRegions, PageSize: 50}, nil
+			return aliyuncollector.Config{Scope: binding.Scope, SourceRef: cloud.ConnectionRef(), ExpectedAccountID: cloud.ExpectedAccountID(), AllowedRegions: cloud.Regions(), GatewayID: binding.GatewayID, GatewayRegion: binding.Region, AllowedGatewayIDs: gatewayIDs, GatewayRegions: gatewayRegions}, nil
 		}
 		runtime.Plans.Cloud = runtime.Cloud
 		runtime.SensitiveValues = append(runtime.SensitiveValues, cloud.SensitiveValues()...)
@@ -136,7 +136,7 @@ func NewRuntimeWithExecution(store *storage.Store, cfg modelconfig.Config, cloud
 			return nil, storage.ErrInputInvalid
 		}
 		origin := (&url.URL{Scheme: u.Scheme, Host: u.Host}).String()
-		sources = append(sources, outbound.Source{Ref: "configured-model", Class: "model", Origin: origin, Routes: []outbound.Route{{Method: "POST", Path: u.Path}}, Timeout: cfg.Timeout(), MaxResponseBytes: modelprotocol.MaxResponseBytes})
+		sources = append(sources, outbound.Source{Ref: "configured-model", Class: "model", Origin: origin, Routes: []outbound.Route{{Method: "POST", Path: u.Path}}, Timeout: cfg.Timeout(), MaxResponseBytes: workload.MaxModelResponseBytes})
 	}
 	if cloudEnabled {
 		entries := aliyunapi.Sources(cloud)

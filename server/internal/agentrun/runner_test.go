@@ -338,6 +338,61 @@ func TestProtocolRejectionStopsBeforeTools(t *testing.T) {
 	}
 }
 
+func TestFinalModelRoundFinishesWithEvidenceAndNoMoreTools(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		maxRounds int
+		truncate  bool
+		wantCalls int
+	}{
+		{name: "last allowed round", maxRounds: 2, wantCalls: 2},
+		{name: "provider truncation", maxRounds: 4, truncate: true, wantCalls: 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			q := newQuery("finish")
+			limits := workload.Default("audit")
+			limits.MaxRounds = tc.maxRounds
+			cfg := Config{Workload: workload.Resolved{ProfileRef: "finish", Limits: limits}}
+			step := 0
+			out, err := Run(context.Background(), task(q, func(_ context.Context, messages []*schema.Message, opts ...model.Option) (*schema.Message, error) {
+				step++
+				options := model.GetCommonOptions(nil, opts...)
+				if step == 1 {
+					if len(options.Tools) == 0 {
+						return nil, errors.New("the first turn must still offer tools")
+					}
+					return calls(call("query", "get_asset_context", `{}`)), nil
+				}
+				if tc.truncate && step == 2 {
+					if len(options.Tools) == 0 {
+						return nil, errors.New("the truncated turn must still offer tools")
+					}
+					return nil, Controlled("MODEL_OUTPUT_TRUNCATED")
+				}
+				if options.Tools == nil || len(options.Tools) != 0 {
+					return nil, errors.New("the final turn must send no tool definitions")
+				}
+				if len(messages) == 0 || messages[0].Role != schema.System || !strings.Contains(messages[0].Content, "本轮为最后一轮") {
+					return nil, errors.New("the model must be prompted to finish on the final turn")
+				}
+				for _, message := range messages {
+					if message.Role == schema.Tool || len(message.ToolCalls) != 0 || message.ReasoningContent != "" {
+						return nil, errors.New("the synthesis must not replay tool-call protocol messages")
+					}
+				}
+				evidence := messages[len(messages)-1]
+				if evidence.Role != schema.User || !strings.Contains(evidence.Content, `"tool":"get_asset_context"`) || !strings.Contains(evidence.Content, q.group) {
+					return nil, errors.New("the final turn lost the actual tool evidence")
+				}
+				return answer(`{"status":"needs_confirmation","scope":"finish","evidence_refs":["` + q.group + `"]}`), nil
+			}), cfg, noSink)
+			if err != nil || out.ModelCalls != tc.wantCalls || out.ToolCalls != 1 || len(q.invocations) != 1 || !strings.Contains(string(out.Output), q.group) {
+				t.Fatalf("final outcome %+v: %v", out, err)
+			}
+		})
+	}
+}
+
 func TestModelTimeout(t *testing.T) {
 	q := newQuery("short")
 	out, err := Run(context.Background(), task(q, func(context.Context, []*schema.Message, ...model.Option) (*schema.Message, error) {
@@ -358,7 +413,7 @@ func TestModelTimeout(t *testing.T) {
 }
 
 func TestModelInputByteLimitPreventsTheUnderlyingCall(t *testing.T) {
-	q := newQuery(strings.Repeat("界", 45000))
+	q := newQuery(strings.Repeat("界", maxInputBytes/3+1))
 	called := false
 	out, err := Run(context.Background(), task(q, func(context.Context, []*schema.Message, ...model.Option) (*schema.Message, error) {
 		called = true
@@ -366,6 +421,60 @@ func TestModelInputByteLimitPreventsTheUnderlyingCall(t *testing.T) {
 	}), Config{}, noSink)
 	if err == nil || out.ErrorCode != "MODEL_INPUT_LIMIT" || called || out.ModelCalls != 0 {
 		t.Fatalf("input bound %+v %v called=%t", out, err, called)
+	}
+}
+
+func TestOversizedTranscriptFinishesWithDeduplicatedEvidence(t *testing.T) {
+	q := newQuery("large-history")
+	const valueBytes = 24 << 10
+	const queryCount = maxInputBytes/valueBytes + 1
+	q.invoke = func(context.Context, string, string) (string, error) {
+		return `{"evidence_refs":["fixture-evidence"],"data":"` + strings.Repeat("a", valueBytes) + `"}`, nil
+	}
+	out, err := Run(context.Background(), task(q, func(_ context.Context, messages []*schema.Message, opts ...model.Option) (*schema.Message, error) {
+		if len(model.GetCommonOptions(nil, opts...).Tools) != 0 {
+			toolCalls := make([]schema.ToolCall, queryCount)
+			for i := range toolCalls {
+				toolCalls[i] = call(fmt.Sprintf("query_%d", i), "get_asset_context", `{}`)
+			}
+			return calls(toolCalls...), nil
+		}
+		var evidenceCount int
+		for _, message := range messages {
+			if message.Role == schema.Tool || message.ReasoningContent != "" {
+				t.Fatal("tool transcript entered direct synthesis")
+			}
+			evidenceCount += strings.Count(message.Content, "fixture-evidence")
+		}
+		if evidenceCount != 1 {
+			t.Fatalf("synthesis received %d copies of the same evidence", evidenceCount)
+		}
+		return answer(final("large-history")), nil
+	}), Config{}, noSink)
+	if err != nil || out.ModelCalls != 2 || out.ToolCalls != queryCount {
+		t.Fatalf("oversized transcript did not synthesize within the limit: %+v %v", out, err)
+	}
+}
+
+func TestOversizedQueryIsRecordedAsARecoverableGap(t *testing.T) {
+	q := newQuery("large-query")
+	q.invoke = func(context.Context, string, string) (string, error) {
+		return "", Controlled("QUERY_OUTPUT_TOO_LARGE")
+	}
+	var events []Event
+	out, err := Run(context.Background(), task(q, func(_ context.Context, messages []*schema.Message, _ ...model.Option) (*schema.Message, error) {
+		for _, message := range messages {
+			if message.Role == schema.Tool && strings.Contains(message.Content, `"status":"output_too_large"`) {
+				return answer(final("large-query")), nil
+			}
+		}
+		return calls(call("query", "get_asset_context", `{}`)), nil
+	}), Config{}, SinkFunc(func(_ context.Context, event Event) error {
+		events = append(events, event)
+		return nil
+	}))
+	if err != nil || out.ModelCalls != 2 || len(events) != 2 || events[1].Status != "truncated" || len(events[1].EvidenceRefs) != 0 {
+		t.Fatalf("oversized query lost its recoverable gap: %+v %v events=%+v", out, err, events)
 	}
 }
 
@@ -483,8 +592,41 @@ func TestFinalRequiresQueryValidationWithNoTextFallback(t *testing.T) {
 	out, err := Run(context.Background(), task(q, func(context.Context, []*schema.Message, ...model.Option) (*schema.Message, error) {
 		return answer("plain answer"), nil
 	}), Config{}, noSink)
-	if err == nil || out.ErrorCode != "FINAL_VALIDATION_FAILED" || len(out.Output) != 0 {
+	if err == nil || out.ErrorCode != "FINAL_VALIDATION_FAILED" || len(out.Output) != 0 || out.ModelCalls != 2 {
 		t.Fatalf("text fallback %+v %v", out, err)
+	}
+}
+
+func TestFinalCorrectionReusesVerifiedEvidenceWithoutDraftOrTools(t *testing.T) {
+	q := newQuery("repair")
+	repaired := fmt.Sprintf(`{"status":"needs_confirmation","scope":"repair","evidence_refs":[%q]}`, q.group)
+	steps := 0
+	out, err := Run(context.Background(), task(q, func(_ context.Context, messages []*schema.Message, options ...model.Option) (*schema.Message, error) {
+		steps++
+		switch steps {
+		case 1:
+			return calls(call("asset", "get_asset_context", `{}`)), nil
+		case 2:
+			return answer(final("unverified-draft")), nil
+		default:
+			if len(model.GetCommonOptions(nil, options...).Tools) != 0 {
+				return nil, errors.New("correction exposed tools")
+			}
+			evidence := false
+			for _, message := range messages {
+				if message.Role == schema.Tool || strings.Contains(message.Content, "unverified-draft") {
+					return nil, errors.New("correction replayed protocol history or rejected draft")
+				}
+				evidence = evidence || strings.Contains(message.Content, q.group)
+			}
+			if !evidence {
+				return nil, errors.New("correction lost queried evidence")
+			}
+			return answer(repaired), nil
+		}
+	}), Config{}, noSink)
+	if err != nil || string(out.Output) != repaired || out.ModelCalls != 3 || out.ToolCalls != 1 {
+		t.Fatalf("correction %+v %v", out, err)
 	}
 }
 
@@ -561,10 +703,10 @@ func TestCancellationDuringFinalValidationCannotPublishAnOutput(t *testing.T) {
 		t.Fatalf("cancelled final published %+v %v", out, err)
 	}
 }
-func TestDefaultTimeoutIsThirtySecondsAndSDKUsageStaysUnknown(t *testing.T) {
+func TestDefaultTimeoutBoundsRequestsAndSDKUsageStaysUnknown(t *testing.T) {
 	out, err := Run(context.Background(), task(newQuery("usage"), func(ctx context.Context, _ []*schema.Message, _ ...model.Option) (*schema.Message, error) {
 		deadline, ok := ctx.Deadline()
-		if !ok || time.Until(deadline) > 30*time.Second {
+		if !ok || time.Until(deadline) > workload.DefaultModelTimeoutSeconds*time.Second {
 			return nil, errors.New("no bounded model deadline")
 		}
 		result := answer(final("usage"))

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
-	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -167,35 +166,13 @@ func RunFixed(ctx context.Context, task Task, cfg Config, pipeline FixedPipeline
 			case len(value) > maxToolBytes:
 				code = "TOOL_RESULT_LIMIT"
 				status = "truncated"
-			case !objectJSON(value) || run.privateJSON([]byte(value)):
-				code = "TOOL_RESULT_INVALID"
-				status = "rejected"
 			default:
-				var result struct {
-					EvidenceRefs []string `json:"evidence_refs"`
-				}
-				var fields map[string]json.RawMessage
-				if json.Unmarshal([]byte(value), &fields) != nil || fields["evidence_refs"] == nil || json.Unmarshal([]byte(value), &result) != nil || json.Unmarshal([]byte(value), &tree) != nil {
+				eventRefs, valid := run.toolEventEvidence(value)
+				if !valid || json.Unmarshal([]byte(value), &tree) != nil {
 					code = "TOOL_RESULT_INVALID"
 					status = "rejected"
 				} else {
-					seen := map[string]bool{}
-					for _, v := range result.EvidenceRefs {
-						if v == "" || len(v) > 128 || !utf8.ValidString(v) || strings.IndexFunc(v, func(r rune) bool { return r < 32 || r == 127 }) >= 0 || seen[v] {
-							code = "TOOL_RESULT_INVALID"
-							status = "rejected"
-							break
-						}
-						seen[v] = true
-					}
-					refBytes, _ := json.Marshal(result.EvidenceRefs)
-					if len(result.EvidenceRefs) > 32 || len(refBytes) > 2048 {
-						code = "TOOL_RESULT_INVALID"
-						status = "rejected"
-					}
-					if code == "" {
-						refsOut = append(refsOut, result.EvidenceRefs...)
-					}
+					refsOut = eventRefs
 				}
 			}
 			if e = run.persist(runCtx, Event{Type: "tool_finished", ToolName: step.Tool, CallID: id, Status: status, ElapsedMS: time.Since(start).Milliseconds(), EvidenceRefs: refsOut}); e != nil {

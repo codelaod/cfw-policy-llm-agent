@@ -100,13 +100,13 @@ func list(o map[string]json.RawMessage, key string) ([]map[string]json.RawMessag
 	}
 	return out, true, nil
 }
-func totalCount(o map[string]json.RawMessage, stringNumber bool) (int, bool) {
+func totalCount(o map[string]json.RawMessage, allowString bool) (int, bool) {
 	raw, ok := o["TotalCount"]
 	if !ok {
 		return 0, false
 	}
 	s := string(raw)
-	if stringNumber {
+	if allowString && len(raw) > 0 && raw[0] == '"' {
 		var v string
 		if json.Unmarshal(raw, &v) != nil {
 			return 0, false
@@ -159,7 +159,7 @@ func rowFingerprint(rows []map[string]json.RawMessage, extras []string) string {
 	return hash([]byte(strings.Join(values, "\x00")))
 }
 
-func (r *run) pages(round int, op string, filters map[string]string, array, pageKey string, stringTotal bool, idKey string, limit int) (rows []map[string]json.RawMessage, complete bool, err error) {
+func (r *run) pages(round int, op string, filters map[string]string, array, pageKey string, allowStringTotal bool, idKey string, limit int) (rows []map[string]json.RawMessage, complete bool, err error) {
 	obs := Observation{Round: round, Operation: op, Filters: cloneQuery(filters), StartedAt: time.Now().UTC().Format(time.RFC3339Nano)}
 	extras := []string{}
 	defer func() {
@@ -171,7 +171,7 @@ func (r *run) pages(round int, op string, filters map[string]string, array, page
 	seen := map[string]string{}
 	expected := -1
 	pageSize := r.collector.cfg.PageSize
-	for page := 1; page <= limit+1; page++ {
+	for page := 1; ; page++ {
 		query := cloneQuery(filters)
 		query[pageKey] = strconv.Itoa(page)
 		query["PageSize"] = strconv.Itoa(pageSize)
@@ -190,7 +190,7 @@ func (r *run) pages(round int, op string, filters map[string]string, array, page
 				return rows, false, nil
 			}
 		}
-		current, known := totalCount(body, stringTotal)
+		current, known := totalCount(body, allowStringTotal)
 		batch, present, e := list(body, array)
 		if e != nil {
 			return rows, false, e
@@ -243,9 +243,8 @@ func (r *run) pages(round int, op string, filters map[string]string, array, page
 		if len(rows) == current {
 			return rows, true, nil
 		}
-		if current > limit || len(batch) != pageSize {
+		if len(rows) >= limit || len(batch) != pageSize {
 			return rows, false, nil
 		}
 	}
-	return rows, false, nil
 }

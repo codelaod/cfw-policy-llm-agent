@@ -11,7 +11,6 @@ import (
 	"cfw-policy-llm-agent/server/internal/audit"
 	"cfw-policy-llm-agent/server/internal/domain"
 	"cfw-policy-llm-agent/server/internal/storage"
-	"cfw-policy-llm-agent/server/internal/workload"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 	"github.com/eino-contrib/jsonschema"
@@ -77,7 +76,7 @@ func (a *agentQueryAdapter) Invoke(ctx context.Context, name, args string) (stri
 	}
 }
 func (a *agentQueryAdapter) ValidateFinal(text string) (json.RawMessage, error) {
-	output, err := a.service.ValidateFinal(text)
+	output, err := a.service.NormalizeModelFinal(text)
 	if err != nil {
 		return nil, agentrun.Controlled("MODEL_OUTPUT_INVALID")
 	}
@@ -90,7 +89,14 @@ func (a *agentQueryAdapter) ValidateFinal(text string) (json.RawMessage, error) 
 
 func agentFinalSchema() json.RawMessage {
 	definition := jsonschema.Reflect(&agentquery.Output{})
-	definition.Description = "Only use task-local references from tools. source_kind, assessment_basis, scope_ref and rule_version must match the fixed task. Roles are unconfirmed candidates: web,database,management,middleware,cache,queue,background,unknown. Recommendation kind is policy_change,coverage_followup,component_consideration,confirm_information. basis_kind is known_gap,applicability_assessment,unknown_followup. Target kind is asset,asset_service,business_intent,scope,protection_scope,policy,policy_set. Actions are confirm_intent,collect_missing_evidence,review_rule,conditional_restrict,conditional_allow_required. Policy changes must use the exact original service's confirmed access_ref and business_ref; field is source for internet/in and destination for out/NAT. Never emit literal IPs, arbitrary URLs, shell commands, SDK methods, or claims of actual reachability. Every recommendation requires evidence, conditions, impact and a manual next step. Missing information stays a question."
+	definition.Description = `照抄初始资料的 scope_ref、rule_version、source_kind、assessment_basis。说明、条件、影响、下一步和问题用普通文字，省略代码标记、原始地址与标识符、URL、命令和 API 名。不从配置推断实际可达或业务授权。
+角色候选只使用能支持角色判断的同资产资料。supporting_evidence 可引用 get_asset_context 的 data.evidence_ref 或同一资产、服务的元数据证据。边界状态、规则发现、端口和安全组不能单独证明角色。资料不足时把问题放在 questions，roles 可为空。
+建议只引用工具实际返回、与该建议有关的 evidence_refs。资料不足时 recommendations 可为空。推荐只填所属类型的字段：
+- confirm_information：target_kind 为 asset、asset_service、business_intent 或 scope，basis_kind 为 unknown_followup，action 用 confirm_intent 或 collect_missing_evidence。
+- coverage_followup：target_kind 为 protection_scope 或 asset_service，action 用 collect_missing_evidence 或 review_rule。有已核实的应启未启证据时 basis_kind 用 known_gap，其余用 unknown_followup。
+- policy_change：只接受与规则发现对应的 policy 或 policy_set。field 在入向为 source，在出向和 NAT 为 destination。限制或放行建议须引用同一发现对应的已确认 business_ref 和 access_ref。仅人工复核时 action 用 review_rule，省略 access_ref。
+- component_consideration：仅针对已返回的适用主题填写 component_topic，action 用 collect_missing_evidence，basis_kind 用 applicability_assessment 或 unknown_followup。
+除了 policy_change，省略 access_ref 和 field。除了 component_consideration，省略 component_topic。每条建议都要有相关证据、必要条件、影响和人工下一步。`
 	encoded, _ := json.Marshal(definition)
 	return encoded
 }
@@ -113,7 +119,7 @@ func agentFailureCode(code string) string {
 		return "REQUEST_CANCELLED"
 	case "TASK_DEADLINE", "MODEL_TIMEOUT":
 		return "REQUEST_DEADLINE_EXCEEDED"
-	case "MODEL_NOT_CONFIGURED", "MODEL_CONFIGURATION_INVALID", "MODEL_INITIALIZATION_FAILED", "MODEL_REQUEST_FAILED", "MODEL_PROTOCOL_INVALID", "MODEL_ADAPTER_FAILED", "MODEL_OUTPUT_FILTERED", "MODEL_OUTPUT_TRUNCATED", "MODEL_REQUEST_INVALID", "MODEL_REQUEST_TOO_LARGE", "MODEL_RESPONSE_READ_FAILED", "MODEL_RESPONSE_TOO_LARGE", "MODEL_STREAM_UNSUPPORTED", "QUERY_INPUT_INVALID", "QUERY_REFERENCE_DENIED", "QUERY_TOOL_UNKNOWN", "QUERY_OUTPUT_TOO_LARGE", "REQUEST_CANCELLED", "REQUEST_DEADLINE_EXCEEDED", "EXECUTION_CLOSED", "EFFECT_DENIED", "CONFIGURATION_STALE", "ATTEMPT_RECORD_FAILED", "ADMISSION_UNAVAILABLE", "OUTBOUND_STOPPING", "DESTINATION_REFUSED", "UPSTREAM_TRANSPORT", "UPSTREAM_HTTP_ERROR", "UPSTREAM_READ", "UPSTREAM_RESPONSE_TOO_LARGE", "UPSTREAM_ENCODING_UNSUPPORTED", "UPSTREAM_PROTOCOL", "REDIRECT_REFUSED":
+	case "MODEL_NOT_CONFIGURED", "MODEL_CONFIGURATION_INVALID", "MODEL_INITIALIZATION_FAILED", "MODEL_REQUEST_FAILED", "MODEL_RATE_LIMITED", "MODEL_PROTOCOL_INVALID", "MODEL_ADAPTER_FAILED", "MODEL_OUTPUT_FILTERED", "MODEL_OUTPUT_TRUNCATED", "MODEL_REQUEST_INVALID", "MODEL_REQUEST_TOO_LARGE", "MODEL_RESPONSE_READ_FAILED", "MODEL_RESPONSE_TOO_LARGE", "MODEL_STREAM_UNSUPPORTED", "QUERY_INPUT_INVALID", "QUERY_REFERENCE_DENIED", "QUERY_TOOL_UNKNOWN", "QUERY_OUTPUT_TOO_LARGE", "REQUEST_CANCELLED", "REQUEST_DEADLINE_EXCEEDED", "EXECUTION_CLOSED", "EFFECT_DENIED", "CONFIGURATION_STALE", "ATTEMPT_RECORD_FAILED", "ADMISSION_UNAVAILABLE", "OUTBOUND_STOPPING", "DESTINATION_REFUSED", "UPSTREAM_TRANSPORT", "UPSTREAM_HTTP_ERROR", "UPSTREAM_READ", "UPSTREAM_RESPONSE_TOO_LARGE", "UPSTREAM_ENCODING_UNSUPPORTED", "UPSTREAM_PROTOCOL", "REDIRECT_REFUSED":
 		return code
 	default:
 		return "AGENT_EXECUTION_FAILED"
@@ -205,11 +211,6 @@ func (s *AgentService) Run(ctx context.Context, accepted storage.Job) (storage.A
 					for _, message := range public.History {
 						history = append(history, agentrun.HistoryMessage{Role: message.Role, Text: message.Text})
 					}
-					stageLimit, limitErr := workload.Seconds(plan.Workload.Limits.ExecutionSeconds)
-					if limitErr != nil || stageLimit <= 0 {
-						return failure("MODEL_NOT_CONFIGURED")
-					}
-					stageCtx, stop := context.WithTimeout(ctx, stageLimit)
 					sink := agentrun.SinkFunc(func(eventCtx context.Context, event agentrun.Event) error {
 						payload := map[string]any{"phase": "L3", "tool": event.ToolName, "call_id": event.CallID, "status": event.Status, "elapsed_ms": event.ElapsedMS, "evidence_refs": event.EvidenceRefs}
 						if e := s.Store.AppendJobEvent(eventCtx, job.ID, event.Type, payload); e != nil {
@@ -217,13 +218,13 @@ func (s *AgentService) Run(ctx context.Context, accepted storage.Job) (storage.A
 						}
 						return nil
 					})
-					out, e := agentrun.Run(stageCtx, agentrun.Task{Kind: job.Kind, History: history, Queries: adapter, NewModel: func(modelCtx context.Context) (model.BaseChatModel, error) {
+					out, e := agentrun.Run(ctx, agentrun.Task{Kind: job.Kind, History: history, Queries: adapter, NewModel: func(modelCtx context.Context) (model.BaseChatModel, error) {
 						return s.Factory.NewModel(modelCtx, job.ID)
 					}}, agentrun.Config{Workload: plan.Workload, SensitiveValues: s.SensitiveValues, ModelTimeout: s.ModelTimeout, FinalSchema: agentFinalSchema()}, sink)
 					content.ModelCalls, content.ToolCalls = out.ModelCalls, out.ToolCalls
 					stageErr = e
-					if stageErr == nil && stageCtx.Err() != nil {
-						stageErr = stageCtx.Err()
+					if stageErr == nil && ctx.Err() != nil {
+						stageErr = ctx.Err()
 					}
 					if stageErr == nil {
 						var output agentquery.Output
@@ -235,7 +236,6 @@ func (s *AgentService) Run(ctx context.Context, accepted storage.Job) (storage.A
 					} else {
 						content.ErrorCode = agentFailureCode(out.ErrorCode)
 					}
-					stop()
 				}
 			}
 			content.Bindings = queries.LocalBindings()

@@ -50,6 +50,10 @@ func TestConversationFromBlankToDisambiguationAcceptedRulesReport(t *testing.T) 
 	if first.Intent.Status != "needs_clarification" || len(first.Intent.Candidates) != 2 || first.Proposal != nil {
 		t.Fatal(first.Intent)
 	}
+	first = goalTurn(t, s, c.ID, "ambiguous-pronoun", "刚才那个")
+	if first.Intent.Status != "needs_clarification" || len(first.Intent.Candidates) != 2 || len(first.Intent.Selection) != 0 || first.Proposal != nil {
+		t.Fatal("pronoun chose an ambiguous resource", first.Intent)
+	}
 	selected := first.Intent.Candidates[0]
 	for _, r := range first.Intent.Candidates {
 		if r.Region == "cn-hangzhou" {
@@ -60,6 +64,11 @@ func TestConversationFromBlankToDisambiguationAcceptedRulesReport(t *testing.T) 
 	if e != nil || chosen.Proposal == nil || chosen.Proposal.PlanID == "" || chosen.Intent.Selection[0].Region != "cn-hangzhou" {
 		t.Fatal(chosen, e)
 	}
+	referred := goalTurn(t, s, c.ID, "confirmed-pronoun", "刚才那个")
+	if len(referred.Intent.Selection) != 1 || referred.Intent.Selection[0].ID != selected.ID || referred.Proposal == nil {
+		t.Fatal("pronoun did not retain the confirmed resource", referred.Intent)
+	}
+	chosen = referred
 	accepted, e := s.Store.AcceptIntentProposal(ctx, c.ID, chosen.Proposal.ID, "accept", s.Plans.ConfigRevision, chosen.Intent.Revision)
 	if e != nil {
 		t.Fatal(e)
@@ -83,6 +92,15 @@ func TestConversationFromBlankToDisambiguationAcceptedRulesReport(t *testing.T) 
 		t.Fatal(saved, run, e)
 	}
 }
+func TestAuditWithModelExplanationDoesNotOpenReportHistory(t *testing.T) {
+	s, c := conversationalCase(t)
+	s.Plans.ModelReady = true
+	result := goalTurn(t, s, c.ID, "model-audit", "审计北京的 ECS 互联网入向。先运行规则，再用模型补查和解释。")
+	if result.Intent.Action != "audit" || result.Intent.Mode != "rules_and_agent" || result.Intent.Query.Region != "cn-beijing" {
+		t.Fatalf("expected a new model-assisted audit for Beijing, got %+v", result.Intent)
+	}
+}
+
 func TestConversationGoalRevisionInvalidatesAllOldPlanRoutes(t *testing.T) {
 	s, c := conversationalCase(t)
 	ctx := context.Background()

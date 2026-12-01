@@ -15,6 +15,11 @@ import (
 	"gorm.io/gorm"
 )
 
+const (
+	BatchModelUsageUnknown    = "BATCH_USAGE_UNKNOWN"
+	BatchModelRoundsExhausted = "BATCH_LIMIT_EXHAUSTED"
+)
+
 // BatchSpec is an explicitly accepted, finite set in one policy partition.
 // The plan owns its source, configuration, mode, data policy and total limits.
 // Size is a segment ceiling, never a truncation of Resources.
@@ -613,6 +618,9 @@ func batchAuthority(tx *gorm.DB, job Job) (Job, error) {
 	if child.EffectCeiling.AllowCloudReads && !p.EffectCeiling.AllowCloudReads || child.EffectCeiling.AllowModelRequests && !p.EffectCeiling.AllowModelRequests {
 		return parent, ErrInputInvalid
 	}
+	if child.ModelSkipCode != "" && (!p.EffectCeiling.AllowModelRequests || child.EffectCeiling.AllowModelRequests || !enum(child.ModelSkipCode, BatchModelUsageUnknown, BatchModelRoundsExhausted)) {
+		return parent, ErrInputInvalid
+	}
 	return parent, nil
 }
 
@@ -681,6 +689,10 @@ func (s *Store) StartNextBatchSegment(ctx context.Context, parentID string) (chi
 		if !time.Now().Before(deadline) {
 			return stopBatch(tx, parent, "partial", "BATCH_DEADLINE_EXHAUSTED")
 		}
+		template, e := batchChildTemplate(p, next.Resources)
+		if e != nil {
+			return e
+		}
 		limits := p.Workload
 		limits.Limits.AssetsPerBatch = min(limits.Limits.AssetsPerBatch, len(next.Resources))
 		if p.EffectCeiling.AllowModelRequests {
@@ -688,17 +700,17 @@ func (s *Store) StartNextBatchSegment(ctx context.Context, parentID string) (chi
 			if e != nil {
 				return e
 			}
-			if slices.Contains(used.UnknownReasons, "LOGICAL_USAGE_NOT_SAVED") {
-				return stopBatch(tx, parent, "partial", "BATCH_USAGE_UNKNOWN")
+			switch {
+			case slices.Contains(used.UnknownReasons, "LOGICAL_USAGE_NOT_SAVED"):
+				template.ModelSkipCode = BatchModelUsageUnknown
+			case used.ModelCalls >= int64(limits.Limits.MaxRounds):
+				template.ModelSkipCode = BatchModelRoundsExhausted
+			default:
+				limits.Limits.MaxRounds -= int(used.ModelCalls)
 			}
-			if used.ModelCalls >= int64(limits.Limits.MaxRounds) {
-				return stopBatch(tx, parent, "partial", "BATCH_LIMIT_EXHAUSTED")
+			if template.ModelSkipCode != "" {
+				template.EffectCeiling.AllowModelRequests = false
 			}
-			limits.Limits.MaxRounds -= int(used.ModelCalls)
-		}
-		template, e := batchChildTemplate(p, next.Resources)
-		if e != nil {
-			return e
 		}
 		template.Workload = limits
 		if template.Preparation != nil {

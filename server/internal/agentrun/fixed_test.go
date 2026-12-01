@@ -50,8 +50,9 @@ func TestFixedPrefetchStopsAtCumulativeInputBoundaryBeforeModel(t *testing.T) {
 	q.pad = true
 	called := false
 	pipeline := FixedPipeline{Version: "fixed-padding-v1", Steps: []FixedStep{{Tool: "get_asset_context", Selector: "assets", MaxItems: 1}, {Tool: "get_business_intent", Selector: "business", MaxItems: 4}, {Tool: "get_partition_context", Selector: "scope", MaxItems: 1}}}
-	out, e := RunFixed(context.Background(), Task{Kind: "audit", Queries: q, NewModel: func(context.Context) (model.BaseChatModel, error) { called = true; return nil, nil }}, Config{}, pipeline, SinkFunc(func(context.Context, Event) error { return nil }))
-	if e == nil || out.ErrorCode != "MODEL_INPUT_LIMIT" || called || out.ModelCalls != 0 || out.ToolCalls > 5 || len(q.invoked) > 5 {
+	history := []HistoryMessage{{Role: "user", Text: strings.Repeat("x", maxInputBytes-(110<<10))}}
+	out, e := RunFixed(context.Background(), Task{Kind: "audit", History: history, Queries: q, NewModel: func(context.Context) (model.BaseChatModel, error) { called = true; return nil, nil }}, Config{}, pipeline, SinkFunc(func(context.Context, Event) error { return nil }))
+	if e == nil || out.ErrorCode != "MODEL_INPUT_LIMIT" || called || out.ModelCalls != 0 || out.ToolCalls < 2 || out.ToolCalls > 5 || len(q.invoked) != out.ToolCalls {
 		t.Fatal(out, e, called, len(q.invoked))
 	}
 }

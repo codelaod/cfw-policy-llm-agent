@@ -87,7 +87,7 @@ func TestReviewRecheckMissingOldObjectHasExplicitNonComparableReason(t *testing.
 	}
 }
 
-func TestReviewFormalAndE0TaskRoutesDoNotCrossKinds(t *testing.T) {
+func TestReviewBusinessRoutesExcludeLegacyProbes(t *testing.T) {
 	h := newHarness(t, nil)
 	h.engine.Stop()
 	ctx := context.Background()
@@ -121,7 +121,11 @@ func TestReviewFormalAndE0TaskRoutesDoNotCrossKinds(t *testing.T) {
 			t.Errorf("cross-kind cancel %s: %d %s", path, status, body)
 		}
 	}
-	status, body := h.request(t, "GET", "/api/v1/jobs", "")
+	status, body := h.request(t, "POST", "/api/v1/e0/jobs", `{"conversation_id":"legacy","client_request_id":"legacy"}`)
+	if status != 404 {
+		t.Fatalf("retired probe endpoint returned %d: %s", status, body)
+	}
+	status, body = h.request(t, "GET", "/api/v1/jobs", "")
 	var page struct {
 		Items []storage.Job `json:"items"`
 	}

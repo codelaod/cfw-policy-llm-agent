@@ -1,6 +1,6 @@
 # 实际业务接口与事件契约
 
-本目录记录已注册的正式业务API及隔离的E0人工诊断接口。统一前缀`/api/v1`；数据和任务路由均需`X-App-Token`请求头，应用口令不放URL、业务记录或接口示例。默认离线规则不读云／模型凭据；模型与云配置由显式`--env-file`或同名进程环境注入。启动／配置检查／预览零外呼，接受计划或明确发送后才有受任务时限和已接受范围约束的请求；模型未配置明确反馈，E4已接显式只读采集／身份检查切片，真实账号能力尚未验收，不以人工协议fixture冒充真实云观测。
+本目录记录已注册的正式业务API。统一前缀`/api/v1`，数据和任务路由均需`X-App-Token`请求头。模型与云配置由显式`--env-file`或同名进程环境注入。启动、配置检查和预览零外呼。接受计划或明确发送后才有受任务时限和已接受范围约束的请求。互联网入向、有限出向的真实只读采集和真实模型审计见[联调证据](../validation/evidence/conversation-implementation-local.md#真实阿里云与模型联调2026-11-29)。
 
 ## 生成与留存
 
@@ -10,7 +10,7 @@
 bash scripts/e0.sh api
 ```
 
-固定`swaggo/swag v1.16.6`依据[main.go](../../server/cmd/server/main.go)、[基础handler](../../server/internal/httpapi/api.go)、[业务handler](../../server/internal/httpapi/workspace.go)和DTO生成[swagger.json](swagger.json)与[swagger.yaml](swagger.yaml)。生成器使用公开源码和依赖。2026-11-18重新生成的API版本仍为0.4.0，覆盖52条路径、60项操作，JSON与YAML一致。任务`workload.limits`包含任务时限、排队时间、最大模型轮数和数据大小／计算保护。Gin注册路由与生成规范由集成测试双向核对。历史覆盖与局限见[E3记录](../validation/evidence/e3-local.md)、[E4适配记录](../validation/evidence/e4-adapters-local.md)及[现行代码证据](../validation/evidence/conversation-implementation-local.md)。
+固定`swaggo/swag v1.16.6`依据[main.go](../../server/cmd/server/main.go)、[基础handler](../../server/internal/httpapi/api.go)、[业务handler](../../server/internal/httpapi/workspace.go)和DTO生成[swagger.json](swagger.json)与[swagger.yaml](swagger.yaml)。2026-11-29移除旧 E0 路由后重新生成 API 0.4.0，共47条路径、55项操作。JSON与YAML一致，Gin注册路由与生成规范由集成测试双向核对。任务`workload.limits`包含任务时限、排队时间、最大模型轮数和数据大小／计算保护。
 
 [server/.swaggo](../../server/.swaggo)将`json.RawMessage`替换为`interface{}`，因为这些字段在实际响应中保存原始JSON值，不是base64字节数组。override只修正生成器的类型表达，不转换运行时数据，也不把任意输入视为已验证业务对象；具体字段仍按对应DTO／服务校验。
 
@@ -18,21 +18,22 @@ bash scripts/e0.sh api
 
 ## 关键操作语义
 
+- `POST /snapshots/import` 失败保留已保存资料。`INVALID_IMPORT_VERSION`、`INVALID_IMPORT_SCOPE`、`INVALID_IMPORT_OBJECT_LIMIT` 对应需要修正的版本、范围和对象数。请求体超过 5 MiB 返回 413 `PAYLOAD_TOO_LARGE`。
 - `POST /execution-plans`预览固定离线audit或显式collect／connection_check计划；对话audit的有限选择器准备及串行分批由`POST /conversations/{id}/intent-turns`在服务端生成类型化计划。`POST /jobs`只接收`plan_id`，用`Idempotency-Key`消费。不能在启动时换范围、模式或任务保护。列表默认100条，最多100条；偏移量及游标由服务端校验。普通请求正文上限32 KiB，快照导入上限5 MiB。
 - 消息发送以`client_message_id`幂等，同意模型使用不等于自动刷新云。已接受请求可先只读回放原消息和任务；当前模型／范围／归档状态变化不会新建请求。异内容同键返回409。
 - 草稿确认必须带预览标识、草稿修订及明确选择部分；roles与access独立保存版本。角色确认不会暗中确认访问或业务例外。
 - `POST /audits/{job_id}/rechecks`只返回新计划，仍须显式`POST /jobs`消费；缺旧对象返回409 `RECHECK_NOT_COMPARABLE`，受控原因`object_missing`。成功比较通过`GET /jobs/{id}/result`的`recheck`读取，无已保存比较时为null；旧报告不变。
 - 发现详情的证据值来自该审计保存的冻结输入。审阅只追加意见或todo／deferred计划；报告固定生成时的审阅头。公开内容按报告内别名投影，下载仍用带访问头的请求。
 - `GET /jobs/{id}/result`在同读快照返回`snapshot_id`、`agent_result`、`attempt_usage`、`cloud_result`和原始规则；`GET /jobs/{id}/input`只读该任务sealed固定输入。证据展开使用本任务绑定，不以当前快照／业务头替代。物理尝试、known／unknown usage及聚合overflow独立于逻辑模型／工具次数，空token不当零费用。
-- `GET /data-sources/{id}/collection-options`纯本地返回显式来源／范围／允许资产及configured／available，不核身份或产品；identity_verified不因GET变真。collect先存新snapshot／sealed，用户再另行pinned audit；connection_check当前IDENTITY_ONLY partial、product_ready=false，不等产品权限通过。cloud_result仅含受控观察／局限，不含私有原始bytes、过滤器或凭据。
+- `GET /data-sources/{id}/collection-options`只读本地配置和目录。未配置额外 ECS 白名单时，返回同一连接、账号和授权地域内已观测的 ECS。预览固定所选 ID 和地域，身份和产品权限在执行时核对。collect 保存新快照供后续 pinned audit 使用。connection_check 当前仅核对身份，结果为 IDENTITY_ONLY partial，product_ready=false。cloud_result 返回受控观察和局限。
 - 受保护任务结果保留完整经校验解释；公开JSON／Markdown的Agent层只用固定模板与公共别名，不复制模型自由文案或本地私有映射。模型阶段completed与job终态分别记录，取消／中断不因模型已完成而改写为任务成功。
-- 正式`/jobs`与`/e0/jobs`按kind隔离，不能串用单任务／事件／取消端点。E0人工任务没有业务规则发现或模型消息。
+- 本机服务仅通过`/jobs`执行已接受的业务计划。E0 人工探针 API 已从服务移除。
 
 ## SSE 与轮询
 
 [events.schema.json](events.schema.json)列出当前协议支持的八类事件：`job_status`、`stage_changed`、`tool_started`、`tool_finished`、`findings_available`、`message_available`、`report_available`、`job_terminal`。E3正式Runner实际工具回调经app sink保存`tool_started`／`tool_finished`，载荷为`phase=L3`、`tool`、`call_id`、受控`status`、`elapsed_ms`和`evidence_refs`（无引用的结束载荷可为null）；不使用旧草案tool_name，不伪造未执行工具事件。`stage_changed`在Agent／云产品结果提交后可带`agent_result_ref`／`cloud_result_ref`；云结果stage为cloud_result_saved、phase为L1，其余事件类型仍八类。本地人工脚本协议不证明真实模型自主选择或上游兼容。
 
-- `GET /api/v1/jobs/{id}/events?after_seq=N&limit=100`返回`events/next_seq/has_more/last_seq`；E0路径为`/api/v1/e0/jobs/{id}/events`。页和高水位在同一短读事务获取，返回前关闭事务和行游标。
+- `GET /api/v1/jobs/{id}/events?after_seq=N&limit=100`返回`events/next_seq/has_more/last_seq`。页和高水位在同一短读事务获取，返回前关闭事务和行游标。
 - SSE路径追加`/stream`，以带访问头的fetch读取。每帧`id=seq`、`event=type`、`data=完整JSON`，空行结束；15秒注释心跳没有seq。事件与业务状态提交后才能被读取和发送。
 - `after_seq`必须是非负十进制安全整数且不超过本任务尾部；格式／越界返回422。页大小1～100，完整事件UTF-8正文不超过4 KiB。载荷只传受控阶段／错误码、摘要和持久对象引用，不传凭据、完整工具原文或内部reasoning。
 - 订阅寿命120秒，响应头`X-Subscription-Lifetime-Seconds: 120`；每次写期限10秒，最大8个订阅。终态包括partial，尾部排空后关闭；已终态且游标到尾部返回204。

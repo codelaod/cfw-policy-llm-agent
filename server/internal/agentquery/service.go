@@ -148,7 +148,7 @@ func NewWithContext(ctx context.Context, input domain.Input, result *domain.Resu
 		s.issued[ref] = true
 	}
 	out, e := json.Marshal(s.initial)
-	if e != nil || len(out) > MaxOutputBytes {
+	if e != nil || len(out) > maxToolResultBytes {
 		return nil, ErrTooLarge
 	}
 	s.initialJSON = string(out)
@@ -311,7 +311,7 @@ func (s *Service) Invoke(ctx context.Context, name, args string) (string, error)
 	sort.Strings(evidence)
 	result := ToolResult{status, s.input.SourceKind, s.basis, evidence, value}
 	b, e := json.Marshal(result)
-	if e != nil || len(b) > MaxOutputBytes {
+	if e != nil || len(b) > maxToolResultBytes {
 		return "", ErrTooLarge
 	}
 	for alias := range s.emitting {

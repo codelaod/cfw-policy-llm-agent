@@ -23,6 +23,7 @@ import (
 	"cfw-policy-llm-agent/server/internal/modelprotocol"
 	"cfw-policy-llm-agent/server/internal/outbound"
 	"cfw-policy-llm-agent/server/internal/storage"
+	"cfw-policy-llm-agent/server/internal/workload"
 )
 
 const e3FixtureNotice = "仅本机模型协议人工模拟：真实Store/Eino/工具/HTTP/SSE链，非真实LLM或云验收；固定模拟usage不代表供应商用量或账单。"
@@ -92,9 +93,9 @@ func e3FixtureModel(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid synthetic fixture request", 422)
 		return
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, 128<<10+1))
+	body, err := io.ReadAll(io.LimitReader(r.Body, workload.MaxModelRequestBytes+1))
 	r.Body.Close()
-	if err != nil || len(body) > 128<<10 {
+	if err != nil || len(body) > workload.MaxModelRequestBytes {
 		http.Error(w, "synthetic fixture request too large", 422)
 		return
 	}
@@ -102,6 +103,7 @@ func e3FixtureModel(w http.ResponseWriter, r *http.Request) {
 		Model    string             `json:"model"`
 		Stream   bool               `json:"stream"`
 		Messages []e3FixtureMessage `json:"messages"`
+		Tools    []json.RawMessage  `json:"tools"`
 	}
 	if json.Unmarshal(body, &request) != nil || request.Stream || request.Model != "synthetic-browser-model" {
 		http.Error(w, "invalid synthetic model envelope", 422)
@@ -167,6 +169,8 @@ func e3FixtureModel(w http.ResponseWriter, r *http.Request) {
 		finish = "tool_calls"
 	}
 	switch {
+	case len(request.Tools) == 0:
+		message["content"] = "人工夹具模拟重写后仍然无效的结论。"
 	case len(initial.Assets) > 0 && asset == nil:
 		tool("get_asset_context", "asset_ref", initial.Assets[0], "fixture_asset_"+strings.TrimPrefix(initial.ScopeRef, "scope_"))
 	case asset != nil && asset.Data.AssociationRef != "" && nat == nil:
@@ -245,7 +249,7 @@ func startE3BrowserFixture(t *testing.T, privateDir string) *e3BrowserFixture {
 	fixture.plans.ModelConfigured = true
 	fixture.plans.ModelMode = "local_protocol_fixture"
 	fixture.upstream = httptest.NewServer(http.HandlerFunc(e3FixtureModel))
-	fixture.manager, err = outbound.NewManager(fixture.store, outbound.Config{Revision: fixture.plans.ConfigRevision, Sources: []outbound.Source{{Ref: "configured-model", Class: "model", Origin: fixture.upstream.URL, AllowLoopbackHTTP: true, MaxResponseBytes: modelprotocol.MaxResponseBytes, Routes: []outbound.Route{{Method: "POST", Path: "/v1/chat/completions"}}}}})
+	fixture.manager, err = outbound.NewManager(fixture.store, outbound.Config{Revision: fixture.plans.ConfigRevision, Sources: []outbound.Source{{Ref: "configured-model", Class: "model", Origin: fixture.upstream.URL, AllowLoopbackHTTP: true, MaxResponseBytes: workload.MaxModelResponseBytes, Routes: []outbound.Route{{Method: "POST", Path: "/v1/chat/completions"}}}}})
 	if err != nil {
 		t.Fatal("fixture outbound setup failed")
 	}
@@ -417,7 +421,7 @@ func TestE3BrowserFixtureSmoke(t *testing.T) {
 	}{
 		{"internet-audit", "internet-in", "", false, "completed", 2, 1, false},
 		{"nat-dependent-audit", "nat-out", "", false, "completed", 3, 2, false},
-		{"invalid-output", "internet-in", "请演示无效输出", true, "failed", 2, 1, false},
+		{"invalid-output", "internet-in", "请演示无效输出", true, "failed", 3, 1, false},
 		{"unknown-usage", "internet-in", "请演示未知用量", true, "completed", 2, 1, true},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {

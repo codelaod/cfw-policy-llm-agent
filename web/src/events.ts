@@ -89,7 +89,7 @@ export class EventObserver {
           if (new TextEncoder().encode(frame.data).byteLength > 4096) throw new ProtocolError('事件超过长度限制。')
           let data: unknown
           try { data = JSON.parse(frame.data) } catch { throw new ProtocolError('事件内容不是有效 JSON。') }
-          const event = decodeEvent(data, this.jobId, this.api.businessEvents)
+          const event = decodeEvent(data, this.jobId)
           if (frame.id !== String(event.seq) || frame.event !== event.type) throw new ProtocolError('事件头与正文不一致。')
           this.apply(event)
         },

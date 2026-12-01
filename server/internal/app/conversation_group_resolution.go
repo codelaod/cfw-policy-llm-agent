@@ -2,7 +2,9 @@ package app
 
 import (
 	"context"
+	"time"
 
+	"cfw-policy-llm-agent/server/internal/domain"
 	"cfw-policy-llm-agent/server/internal/storage"
 )
 
@@ -92,4 +94,25 @@ func (s *IntentService) allFiniteResources(ctx context.Context, filter storage.R
 		page = scoped
 	}
 	return page, nil
+}
+
+// Keep the original directory time for display. An old cloud observation
+// cannot establish a current unique match or complete set for a fresh audit.
+func (s *IntentService) qualifyCatalogueForCurrentAudit(intent domain.ConversationIntent, coverage *domain.CatalogueCoverage) {
+	cloud := s.Plans.Cloud
+	if cloud == nil || coverage.Source != cloud.SourceRef || !coverage.Complete || intent.ResourceGroupVersionID != "" || intent.DataPolicy.Mode == "pinned_snapshot" {
+		return
+	}
+	policy := cloud.Freshness
+	if policy.Version == "" {
+		policy = DefaultDataFreshnessPolicy()
+	}
+	window := EvidenceWindow{StartedAt: coverage.ObservedAt, FinishedAt: coverage.ObservedAt}
+	stale, valid := staleWindow(window, time.Now().UTC(), policy.MetadataMaxAgeSeconds)
+	observed, _ := parseStamp(coverage.ObservedAt)
+	freshAfter, requiresNewer := parseStamp(intent.DataPolicy.FreshAfter)
+	if stale || !valid || requiresNewer && observed.Before(freshAfter) {
+		coverage.Complete = false
+		coverage.Limitations = append(coverage.Limitations, "目录观测时点不满足本次资料时效，只供历史参考。")
+	}
 }

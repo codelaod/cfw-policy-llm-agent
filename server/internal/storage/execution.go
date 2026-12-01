@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
-	"sort"
 	"time"
 
 	"cfw-policy-llm-agent/server/internal/audit"
@@ -48,6 +47,7 @@ type ExecutionPlan struct {
 	EvaluationAt         string             `json:"evaluation_at,omitempty"`
 	Request              json.RawMessage    `json:"request" gorm:"-"`
 	EffectCeiling        EffectCeiling      `json:"effect_ceiling" gorm:"-"`
+	ModelSkipCode        string             `json:"model_skip_code,omitempty" gorm:"-"`
 	PreparedInput        domain.Input       `json:"-" gorm:"-"`
 	Heads                []AssetHeadVersion `json:"-" gorm:"-"`
 	ConfigRevision       string             `json:"-"`
@@ -134,6 +134,9 @@ func preparePlan(p ExecutionPlan, internal bool) (ExecutionPlan, error) {
 		return p, ErrInputInvalid
 	}
 	if len(p.ContextReportID) > 128 || (p.ContextReportID != "" && p.Kind != "assistant_turn") || (p.Kind == "assistant_turn" && p.Mode != "assistant") {
+		return p, ErrInputInvalid
+	}
+	if p.ModelSkipCode != "" && (!internal || p.Kind != "audit" || p.Mode != "rules_and_agent" || p.Batch != nil || p.EffectCeiling.AllowModelRequests || !enum(p.ModelSkipCode, BatchModelUsageUnknown, BatchModelRoundsExhausted)) {
 		return p, ErrInputInvalid
 	}
 	var workloadErr error
@@ -471,6 +474,11 @@ func validatePlanForConsumption(tx *gorm.DB, p ExecutionPlan, config []string) e
 		if conversation.PolicyScopeRef != p.PolicyScopeRef {
 			return ErrPlanStale
 		}
+		if p.Kind == "collect" && len(p.PreparedInput.Assets) > 0 {
+			if err = validateCloudPlan(tx, p); err != nil {
+				return err
+			}
+		}
 		if p.SnapshotID != "" {
 			if err = checkHeadVersions(tx, p.SnapshotID, p.Heads); err != nil {
 				if errors.Is(err, ErrVersionConflict) {
@@ -656,8 +664,8 @@ func preparedSelection(tx *gorm.DB, snapshotID string, selection domain.Selectio
 		in.Selection = selection
 		in.Assets = []domain.Asset{}
 		in.Baseline.Exceptions = []domain.Exception{}
-		in.ProfileVersion = base.Input.ProfileVersion
-		in.IntentVersion = base.Input.IntentVersion
+		in.ProfileVersion = businessSetVersion(in.SourceKind, "profile", base.Input.ProfileVersion, nil)
+		in.IntentVersion = businessSetVersion(in.SourceKind, "intent", base.Input.IntentVersion, nil)
 		return in, []AssetHeadVersion{}, nil
 	}
 	if selection.Kind != "assets" || len(selection.AssetIDs) == 0 || len(selection.AssetIDs) > len(in.Assets) {
@@ -701,22 +709,8 @@ func preparedSelection(tx *gorm.DB, snapshotID string, selection domain.Selectio
 	in.Selection = domain.Selection{Kind: "assets", AssetIDs: append([]string(nil), selection.AssetIDs...)}
 	in.Assets = assets
 	in.Baseline.Exceptions = exceptions
-	in.ProfileVersion = base.Input.ProfileVersion
-	in.IntentVersion = base.Input.IntentVersion
-	if len(profiles) > 0 {
-		sort.Strings(profiles)
-		in.ProfileVersion = "profile-set_" + requestDigest(struct {
-			Base     string
-			Versions []string
-		}{in.ProfileVersion, profiles})[:32]
-	}
-	if len(intents) > 0 {
-		sort.Strings(intents)
-		in.IntentVersion = "intent-set_" + requestDigest(struct {
-			Base     string
-			Versions []string
-		}{in.IntentVersion, intents})[:32]
-	}
+	in.ProfileVersion = businessSetVersion(in.SourceKind, "profile", base.Input.ProfileVersion, profiles)
+	in.IntentVersion = businessSetVersion(in.SourceKind, "intent", base.Input.IntentVersion, intents)
 	return
 }
 func (s *Store) FreezeSelection(ctx context.Context, id string, selection domain.Selection) (in domain.Input, heads []AssetHeadVersion, err error) {

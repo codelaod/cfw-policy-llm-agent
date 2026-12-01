@@ -14,7 +14,7 @@
 
 | 操作／依据 | 定位与筛选 | 分页、返回类型和限制 | 对实现的约束 |
 | --- | --- | --- | --- |
-| `DescribeInstances`，W-01／A-11 | 必填`RegionId`；`InstanceIds`为JSON数组字符串、最多100个；`InstanceName`支持`*`通配；`Tag`数组1～20项；另有VPC／安全组等条件 | 推荐`NextToken`＋`MaxResults`，后者1～100；兼容`PageNumber`＋`PageSize`，后者1～100；`TotalCount`为integer；继续读取到空token，不能用本页数量代替结束条件 | 按地域分批读已选ID，名称不唯一须消歧；资源类型`ecs`由适配器选择操作，`InstanceType`是规格，不能用作资源种类 |
+| `DescribeInstances`，W-01／A-11 | 必填`RegionId`；`InstanceIds`为JSON数组字符串、最多100个；`InstanceName`支持`*`通配；`Tag`数组1～20项；另有VPC／安全组等条件 | 推荐`NextToken`＋`MaxResults`，后者1～100；兼容`PageNumber`＋`PageSize`，后者1～100；使用`MaxResults`／`NextToken`时`TotalCount`无意义；以空token确认终页，仍检查游标循环、返回对象与筛选条件 | 按地域分批读已选ID，名称不唯一须消歧；资源类型`ecs`由适配器选择操作，`InstanceType`是规格，不能用作资源种类 |
 | 同上，标签限制 | 单标签或多标签交集过滤结果不得超过1000；官方指向`ListTagResources`处理更大标签集合 | 1000是该过滤方式的结果限制，不是本地目录容量或账号资产上限 | 首版先缩小地域／名称／ID条件并明确截断；如确需`ListTagResources`，另列只读动作、分页、字段和预算契约，不悄悄扩权 |
 | `DescribeSecurityGroupAttribute`，W-02／A-12 | 必填地域与一个`SecurityGroupId`；`Direction=ingress/egress/all`，默认all；只有先取得关联的组才允许查询 | `NextToken`＋`MaxResults`，后者10～1000，默认500；`TotalCount`为integer；空token才结束 | 以账号／地域／组ID去重，一轮每个组只枚举一次；完整保留双方向，不能只查某个端口或只抽端口数字 |
 | `DescribeAssetList`，W-03／A-02 | `SearchItem`明文支持IP／实例ID；另有单个`BindInstanceId`、`ResourceType`；未承诺名称／标签查询，也没有批量实例ID数组 | 必填`CurrentPage`、`PageSize`均为string；`TotalCount`为integer，固定SDK为`*int32`；本页未给`PageSize`最大值 | ECS目录负责名称／标签定位；CFW补公网资源／绑定与保护视图；一次枚举返回多少行不等于所选ECS数 |

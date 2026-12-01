@@ -12,6 +12,7 @@ import (
 	"cfw-policy-llm-agent/server/internal/domain"
 	"cfw-policy-llm-agent/server/internal/httpapi"
 	"cfw-policy-llm-agent/server/internal/storage"
+	"cfw-policy-llm-agent/server/internal/workload"
 )
 
 // Material can contain the whole selected set; the accepted execution must
@@ -74,5 +75,50 @@ func TestImportWholeMaterialThenExplicitBatchPreviewPreservesAllObjects(t *testi
 	jobs, err := h.engine.Store.ListJobs(context.Background(), conv.ID, 0, 100)
 	if err != nil || len(jobs) != 0 {
 		t.Fatal("import or preview executed work", err)
+	}
+}
+
+func TestImportReportsCorrectableErrorsWithoutCreatingSnapshots(t *testing.T) {
+	h := newWorkflowHarness(t)
+	input, err := audit.SyntheticExample("internet-in")
+	if err != nil {
+		t.Fatal(err)
+	}
+	marshal := func(in domain.Input) string {
+		t.Helper()
+		body, err := json.Marshal(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(body)
+	}
+	version := input
+	version.SchemaVersion++
+	scope := input
+	scope.Assets = append([]domain.Asset(nil), input.Assets...)
+	scope.Assets[0].ScopeRef = "different-scope"
+	tooMany := input
+	tooMany.Policies = make([]domain.Policy, workload.Default("audit").MaxPolicies+1)
+	for _, check := range []struct {
+		name, body, code string
+		status           int
+	}{
+		{"JSON", "{", "INVALID_REQUEST", 422},
+		{"version", marshal(version), "INVALID_IMPORT_VERSION", 422},
+		{"scope", marshal(scope), "INVALID_IMPORT_SCOPE", 422},
+		{"object limit", marshal(tooMany), "INVALID_IMPORT_OBJECT_LIMIT", 422},
+		{"file size", strings.Repeat(" ", audit.MaxInputBytes+1), "PAYLOAD_TOO_LARGE", 413},
+	} {
+		t.Run(check.name, func(t *testing.T) {
+			status, body := h.request(t, "POST", "/api/v1/snapshots/import", check.body)
+			var response httpapi.Error
+			if err := json.Unmarshal(body, &response); err != nil || status != check.status || response.Code != check.code {
+				t.Fatalf("want HTTP %d %s, got HTTP %d %s (%v)", check.status, check.code, status, body, err)
+			}
+		})
+	}
+	snapshots, err := h.engine.Store.ListSnapshots(context.Background(), 0, 100)
+	if err != nil || len(snapshots) != 0 {
+		t.Fatal("rejected inputs must not create snapshots", err)
 	}
 }

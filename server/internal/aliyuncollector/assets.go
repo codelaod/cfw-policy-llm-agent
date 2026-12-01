@@ -319,7 +319,8 @@ func (r *run) tokens(round int, op string, filters map[string]string, parent, ar
 				return rows, false, Failure("COLLECTOR_SCOPE_DENIED")
 			}
 		}
-		if _, ok := body["TotalCount"]; ok {
+		// DescribeInstances reports no usable total when queried by NextToken.
+		if _, ok := body["TotalCount"]; ok && op != "DescribeInstances" {
 			total, known := totalCount(body, false)
 			if !known || expectedTotal >= 0 && expectedTotal != total {
 				return rows, false, nil
@@ -386,11 +387,13 @@ func (r *run) tokens(round int, op string, filters map[string]string, parent, ar
 			rows = append(rows, row)
 		}
 		nextRaw, present := body["NextToken"]
-		if !present {
+		// DescribeSecurityGroupAttribute can omit the terminal token. Require a
+		// short page when it does so, and verify any total below.
+		if !present && (op != "DescribeSecurityGroupAttribute" || len(batch) >= pageSize) {
 			return rows, false, nil
 		}
 		var next string
-		if json.Unmarshal(nextRaw, &next) != nil || len(next) > 4096 {
+		if present && (json.Unmarshal(nextRaw, &next) != nil || len(next) > 4096) {
 			return rows, false, Failure("PROVIDER_RESPONSE_INVALID")
 		}
 		if next == "" {

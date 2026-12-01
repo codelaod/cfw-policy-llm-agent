@@ -94,6 +94,80 @@ func TestCloudPlanPreviewIsLocalAndFreezesOnlyExplicitCollectionIntent(t *testin
 	}
 }
 
+func TestCloudCollectionUsesAndFreezesDiscoveredAsset(t *testing.T) {
+	ctx := context.Background()
+	store, plans, cloud, reader, request, input := cloudPlanCase(t)
+	scope := input.Scope
+	cfg := cloud.Scopes[scope.Ref]
+	cfg.AssetRegions = nil
+	cloud.Scopes[scope.Ref] = cfg
+	cloud.ResolveScope = func(_, _ string, _ []domain.Resource) (aliyuncollector.Config, error) { return cfg, nil }
+	cloud.Grant = storage.ConnectionGrant{
+		SourceRef: cloud.SourceRef, ConfigRevision: cloud.ConfigRevision, AccountRef: scope.AccountRef,
+		ControlPlaneRef: scope.ControlPlaneRef, Regions: []string{"cn-beijing", "cn-hangzhou"}, Boundaries: []string{"internet/" + scope.Direction},
+	}
+	if err := store.RegisterConnectionGrant(ctx, cloud.Grant); err != nil {
+		t.Fatal(err)
+	}
+	id := request.Selection.AssetIDs[0]
+	asset := domain.Resource{Provider: "aliyun", AccountRef: scope.AccountRef, Region: "cn-beijing", ResourceType: "ecs", ResourceID: id, Source: "live_readonly", ObservedAt: input.CollectedAt}
+	otherRegion, otherAccount, imported := asset, asset, asset
+	otherRegion.Region, otherRegion.ResourceID = "cn-shanghai", "i-other-region"
+	otherAccount.AccountRef, otherAccount.ResourceID = "other-account", "i-other-account"
+	imported.Source, imported.ResourceID = "imported", "i-imported"
+	if err := store.UpsertResources(ctx, cloud.SourceRef, []domain.Resource{asset, otherRegion, otherAccount, imported}, domain.CatalogueCoverage{}); err != nil {
+		t.Fatal(err)
+	}
+	options, err := cloud.Options(ctx)
+	if err != nil || len(options.Scopes) != 1 || !reflect.DeepEqual(options.Scopes[0].Assets, []CollectionAsset{{ID: id, Region: asset.Region}}) {
+		t.Fatal("collection options did not restrict catalogue assets", options, err)
+	}
+	denied := request
+	denied.Selection.AssetIDs = []string{otherRegion.ResourceID}
+	if _, err = plans.Preview(ctx, denied); !errors.Is(err, ErrScopeDenied) {
+		t.Fatal("out-of-region asset accepted", err)
+	}
+	preview, err := plans.Preview(ctx, request)
+	if err != nil || len(preview.PreparedInput.Assets) != 1 || preview.PreparedInput.Assets[0].Region != asset.Region || reader.verified != 0 || reader.reads != 0 {
+		t.Fatal("preview failed to freeze an asset using only local data", preview.PreparedInput.Assets, err)
+	}
+	badPlan := preview.ExecutionPlan
+	badPlan.ID = ""
+	badPlan.PreparedInput.Assets = append([]domain.Asset(nil), preview.PreparedInput.Assets...)
+	badPlan.PreparedInput.Assets[0].Region = otherRegion.Region
+	if _, err = store.SavePlan(ctx, badPlan); !errors.Is(err, storage.ErrInputInvalid) {
+		t.Fatal("out-of-region frozen identity accepted", err)
+	}
+	asset.Region = "cn-hangzhou"
+	if err = store.UpsertResources(ctx, cloud.SourceRef, []domain.Resource{asset}, domain.CatalogueCoverage{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = plans.Preview(ctx, request); !errors.Is(err, ErrScopeDenied) {
+		t.Fatal("ambiguous ID accepted by a new preview", err)
+	}
+	collect := cloud.collect
+	cloud.collect = func(ctx context.Context, reader CloudReader, cfg aliyuncollector.Config, selection domain.Selection) (aliyuncollector.Collection, error) {
+		if !reflect.DeepEqual(cfg.AssetRegions, map[string]string{id: "cn-beijing"}) || !reflect.DeepEqual(selection, input.Selection) {
+			t.Fatalf("collection retargeted the frozen plan: %v %v", cfg.AssetRegions, selection)
+		}
+		return collect(ctx, reader, cfg, selection)
+	}
+	if _, _, err = store.EnqueuePlan(ctx, preview.ID, "discovered-cloud-asset", plans.ConfigRevision); err != nil {
+		t.Fatal(err)
+	}
+	job, ok, err := store.Claim(ctx)
+	if err != nil || !ok {
+		t.Fatal("cloud collection not queued", err)
+	}
+	if err = cloud.Run(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	result, err := store.ReadJobWorkspace(ctx, job.ID)
+	if err != nil || result.Job.Status != "completed" || !result.InputSealed || reader.verified != 1 {
+		t.Fatal("collection did not publish a fresh snapshot", err)
+	}
+}
+
 func TestCloudPlanRejectsImplicitScopeEffectsAndSnapshotMixing(t *testing.T) {
 	for _, kind := range []string{"empty", "duplicate", "gateway", "snapshot", "fallback", "model", "evaluation", "baseline", "source", "disabled"} {
 		t.Run(kind, func(t *testing.T) {

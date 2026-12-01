@@ -1,7 +1,6 @@
 import { createApp } from 'vue'
 import { createRouter, createWebHistory } from 'vue-router'
 import App from './App.vue'
-import Workbench from './Workbench.vue'
 import WorkspaceShell from './WorkspaceShell.vue'
 import ConversationWorkspace from './ConversationWorkspace.vue'
 import OverviewPage from './pages/OverviewPage.vue'
@@ -14,6 +13,11 @@ import './workspace.css'
 
 const router = createRouter({
   history: createWebHistory(),
+  scrollBehavior(to, from, savedPosition) {
+    if (savedPosition) return savedPosition
+    if (to.hash) return { el: to.hash, top: 16 }
+    if (to.path !== from.path) return { top: 0 }
+  },
   routes: [
     { path: '/', redirect: '/conversations' },
     { path: '/', component: WorkspaceShell, children: [
@@ -24,7 +28,6 @@ const router = createRouter({
       { path: 'findings', name: 'findings', component: FindingsPage },
       { path: 'reports/:id?', name: 'reports', component: ReportsPage },
     ] },
-    { path: '/e0', name: 'e0', component: Workbench },
     { path: '/:pathMatch(.*)*', redirect: '/conversations' },
   ],
 })

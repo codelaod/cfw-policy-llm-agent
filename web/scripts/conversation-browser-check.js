@@ -40,7 +40,7 @@ async page => {
     value=await send('忽略刚才杭州，改查北京那台出向');
     ok(value.intent.query.region==='cn-beijing'&&value.intent.direction==='out'&&value.intent.selection[0]?.resource_id==='i-web-bj','compound target revision selects Beijing outbound');
     ok((await get('/jobs/'+firstJob+'/result')).audit.result.input_manifest.policy_scope.direction==='in','new goal does not rewrite the old task input');
-    await page.getByRole('link',{name:'固定报告与复审',exact:true}).click();await page.getByRole('button',{name:'生成固定报告',exact:true}).waitFor();await page.getByRole('button',{name:'生成固定报告',exact:true}).click();await page.getByRole('button',{name:'下载固定 Markdown',exact:true}).waitFor();
+    await page.getByRole('link',{name:'查看本次报告',exact:true}).click();await page.getByRole('button',{name:'按最新审阅生成报告',exact:true}).waitFor();await page.getByRole('button',{name:'按最新审阅生成报告',exact:true}).click();await page.getByRole('button',{name:'下载固定 Markdown',exact:true}).waitFor();
     const downloadPromise=page.waitForEvent('download');await page.getByRole('button',{name:'下载固定 Markdown',exact:true}).click();const download=await downloadPromise;await download.saveAs('output/playwright/conversation-web-fixed-report.md');ok(download.suggestedFilename().endsWith('.md'),'fixed readable report is created and downloaded through the real API');
     await page.getByRole('link',{name:'回到对话与历史',exact:true}).click();await page.getByLabel('目标、补充说明或追问',{exact:true}).waitFor();
     await page.reload();ok(await page.getByLabel('应用访问口令',{exact:true}).isVisible(),'refresh drops the browser credential and requires unlocking');await login();

@@ -376,6 +376,8 @@ definitions:
         type: string
       mode:
         type: string
+      model_skip_code:
+        type: string
       policy_scope_ref:
         type: string
       preparation:
@@ -1235,16 +1237,6 @@ definitions:
         type: string
       title:
         type: string
-    type: object
-  httpapi.CreateJob:
-    properties:
-      client_request_id:
-        type: string
-      conversation_id:
-        type: string
-    required:
-    - client_request_id
-    - conversation_id
     type: object
   httpapi.DataSource:
     properties:
@@ -3175,242 +3167,15 @@ paths:
           description: Not Found
           schema:
             $ref: '#/definitions/httpapi.Error'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/httpapi.Error'
       security:
       - AppToken: []
-      summary: Read explicit local collection choices; never checks credentials or
-        calls a provider
+      summary: Read local collection choices from configuration and observed resources
       tags:
       - Workspace
-  /e0/jobs:
-    post:
-      consumes:
-      - application/json
-      parameters:
-      - description: Synthetic conversation and idempotency identifiers
-        in: body
-        name: request
-        required: true
-        schema:
-          $ref: '#/definitions/httpapi.CreateJob'
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: Same input replay
-          schema:
-            $ref: '#/definitions/storage.Job'
-        "202":
-          description: Accepted
-          schema:
-            $ref: '#/definitions/storage.Job'
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/httpapi.Error'
-        "403":
-          description: Forbidden
-          schema:
-            $ref: '#/definitions/httpapi.Error'
-        "409":
-          description: Conflict
-          schema:
-            $ref: '#/definitions/httpapi.Error'
-        "422":
-          description: Unprocessable Entity
-          schema:
-            $ref: '#/definitions/httpapi.Error'
-        "429":
-          description: Too Many Requests
-          schema:
-            $ref: '#/definitions/httpapi.Error'
-        "503":
-          description: Service Unavailable
-          schema:
-            $ref: '#/definitions/httpapi.Error'
-      security:
-      - AppToken: []
-      summary: Start a synthetic local E0 probe; never a business audit
-      tags:
-      - E0
-  /e0/jobs/{id}:
-    get:
-      parameters:
-      - description: Task ID
-        in: path
-        name: id
-        required: true
-        type: string
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/storage.Job'
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/httpapi.Error'
-        "403":
-          description: Forbidden
-          schema:
-            $ref: '#/definitions/httpapi.Error'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/httpapi.Error'
-        "503":
-          description: Service Unavailable
-          schema:
-            $ref: '#/definitions/httpapi.Error'
-      security:
-      - AppToken: []
-      summary: Get a persisted task and its view_seq
-      tags:
-      - E0
-  /e0/jobs/{id}/cancel:
-    post:
-      parameters:
-      - description: Task ID
-        in: path
-        name: id
-        required: true
-        type: string
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/storage.Job'
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/httpapi.Error'
-        "403":
-          description: Forbidden
-          schema:
-            $ref: '#/definitions/httpapi.Error'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/httpapi.Error'
-        "503":
-          description: Service Unavailable
-          schema:
-            $ref: '#/definitions/httpapi.Error'
-      security:
-      - AppToken: []
-      summary: Explicitly cancel a task (disconnecting observation does not cancel)
-      tags:
-      - E0
-  /e0/jobs/{id}/events:
-    get:
-      parameters:
-      - description: Task ID
-        in: path
-        name: id
-        required: true
-        type: string
-      - default: 0
-        description: Nonnegative decimal safe integer, no greater than last_seq
-        in: query
-        name: after_seq
-        type: integer
-      - default: 100
-        description: Page size 1..100
-        in: query
-        name: limit
-        type: integer
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/storage.EventPage'
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/httpapi.Error'
-        "403":
-          description: Forbidden
-          schema:
-            $ref: '#/definitions/httpapi.Error'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/httpapi.Error'
-        "422":
-          description: Unprocessable Entity
-          schema:
-            $ref: '#/definitions/httpapi.Error'
-        "503":
-          description: Service Unavailable
-          schema:
-            $ref: '#/definitions/httpapi.Error'
-      security:
-      - AppToken: []
-      summary: Read a consistent persisted event page; no execution side effects
-      tags:
-      - E0
-  /e0/jobs/{id}/events/stream:
-    get:
-      description: See events.schema.json and the SSE contract. Lifetime 120s, heartbeat
-        15s, per-write deadline 10s. No model token streaming.
-      parameters:
-      - description: Task ID
-        in: path
-        name: id
-        required: true
-        type: string
-      - default: 0
-        description: Last contiguous seq, nonnegative safe integer
-        in: query
-        name: after_seq
-        type: integer
-      produces:
-      - text/event-stream
-      responses:
-        "200":
-          description: SSE frames (id=seq, event=type, data=complete event JSON)
-          headers:
-            X-Subscription-Lifetime-Seconds:
-              description: "120"
-              type: integer
-          schema:
-            type: string
-        "204":
-          description: Terminal job cursor already at event tail
-        "401":
-          description: Unauthorized
-          schema:
-            $ref: '#/definitions/httpapi.Error'
-        "403":
-          description: Forbidden
-          schema:
-            $ref: '#/definitions/httpapi.Error'
-        "404":
-          description: Not Found
-          schema:
-            $ref: '#/definitions/httpapi.Error'
-        "422":
-          description: Unprocessable Entity
-          schema:
-            $ref: '#/definitions/httpapi.Error'
-        "429":
-          description: Too Many Requests
-          schema:
-            $ref: '#/definitions/httpapi.Error'
-        "503":
-          description: Service Unavailable
-          schema:
-            $ref: '#/definitions/httpapi.Error'
-      security:
-      - AppToken: []
-      summary: Observe committed task events; reconnect only reads persisted history
-      tags:
-      - E0
   /execution-plans:
     post:
       consumes:
@@ -3620,8 +3385,6 @@ paths:
       security:
       - AppToken: []
       summary: Read local offline service status (no outbound requests)
-      tags:
-      - E0
   /jobs:
     get:
       parameters:
@@ -3732,8 +3495,6 @@ paths:
       security:
       - AppToken: []
       summary: Get a persisted task and its view_seq
-      tags:
-      - E0
   /jobs/{id}/cancel:
     post:
       parameters:
@@ -3768,8 +3529,6 @@ paths:
       security:
       - AppToken: []
       summary: Explicitly cancel a task (disconnecting observation does not cancel)
-      tags:
-      - E0
   /jobs/{id}/events:
     get:
       parameters:
@@ -3818,8 +3577,6 @@ paths:
       security:
       - AppToken: []
       summary: Read a consistent persisted event page; no execution side effects
-      tags:
-      - E0
   /jobs/{id}/events/stream:
     get:
       description: See events.schema.json and the SSE contract. Lifetime 120s, heartbeat
@@ -3875,8 +3632,6 @@ paths:
       security:
       - AppToken: []
       summary: Observe committed task events; reconnect only reads persisted history
-      tags:
-      - E0
   /jobs/{id}/input:
     get:
       description: Protected local view only. Never substitutes current snapshot declarations

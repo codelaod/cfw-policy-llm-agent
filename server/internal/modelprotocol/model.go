@@ -12,16 +12,15 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"cfw-policy-llm-agent/server/internal/outbound"
+	"cfw-policy-llm-agent/server/internal/workload"
 	openai "github.com/cloudwego/eino-ext/components/model/openai"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 )
-
-const MaxRequestBytes = 128 << 10
-const MaxResponseBytes = 256 << 10
 
 type Failure string
 
@@ -47,7 +46,7 @@ type Factory struct {
 
 func New(manager *outbound.Manager, cfg Config) (*Factory, error) {
 	u, err := url.Parse(cfg.BaseURL)
-	if manager == nil || err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawPath != "" || u.Opaque != "" || cfg.APIKey == "" || strings.TrimSpace(cfg.APIKey) != cfg.APIKey || strings.ContainsAny(cfg.APIKey, "\r\n\x00") || cfg.Model == "" || len(cfg.Model) > 128 || strings.ContainsAny(cfg.Model, "\r\n\x00") || cfg.MaxOutputTokens < 1 || (cfg.ProviderProfile != "openai-compatible" && cfg.ProviderProfile != "minimax") {
+	if manager == nil || err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawPath != "" || u.Opaque != "" || cfg.APIKey == "" || strings.TrimSpace(cfg.APIKey) != cfg.APIKey || strings.ContainsAny(cfg.APIKey, "\r\n\x00") || cfg.Model == "" || len(cfg.Model) > 128 || strings.ContainsAny(cfg.Model, "\r\n\x00") || cfg.MaxOutputTokens < 0 || (cfg.ProviderProfile != "openai-compatible" && cfg.ProviderProfile != "minimax") {
 		return nil, Failure("MODEL_CONFIGURATION_INVALID")
 	}
 	if u.Scheme != "https" {
@@ -74,8 +73,10 @@ func (f *Factory) NewModel(ctx context.Context, jobID string) (model.BaseChatMod
 	}
 	bounded := *client
 	bounded.Transport = &protocolGuard{base: client.Transport, config: f.config, endpoint: f.endpoint}
-	maximum := f.config.MaxOutputTokens
-	cfg := &openai.ChatModelConfig{APIKey: f.config.APIKey, BaseURL: f.config.BaseURL, Model: f.config.Model, HTTPClient: &bounded, MaxCompletionTokens: &maximum}
+	cfg := &openai.ChatModelConfig{APIKey: f.config.APIKey, BaseURL: f.config.BaseURL, Model: f.config.Model, HTTPClient: &bounded}
+	if maximum := f.config.MaxOutputTokens; maximum > 0 {
+		cfg.MaxCompletionTokens = &maximum
+	}
 	if f.config.ProviderProfile == "minimax" {
 		cfg.ExtraFields = map[string]any{"reasoning_split": true}
 	}
@@ -83,7 +84,7 @@ func (f *Factory) NewModel(ctx context.Context, jobID string) (model.BaseChatMod
 	if err != nil {
 		return nil, Failure("MODEL_INITIALIZATION_FAILED")
 	}
-	return &safeModel{inner: inner}, nil
+	return &safeModel{inner: inner, miniMaxM3: f.config.ProviderProfile == "minimax" && f.config.Model == "MiniMax-M3"}, nil
 }
 
 // ErrorCode accepts only this adapter's controlled failures and known outbound
@@ -118,7 +119,10 @@ func safeError(err error) error {
 	return Failure(ErrorCode(err))
 }
 
-type safeModel struct{ inner model.BaseChatModel }
+type safeModel struct {
+	inner     model.BaseChatModel
+	miniMaxM3 bool
+}
 
 func (m *safeModel) Stream(context.Context, []*schema.Message, ...model.Option) (*schema.StreamReader[*schema.Message], error) {
 	return nil, Failure("MODEL_STREAM_UNSUPPORTED")
@@ -130,6 +134,14 @@ func (m *safeModel) Generate(ctx context.Context, messages []*schema.Message, op
 			err = Failure("MODEL_ADAPTER_FAILED")
 		}
 	}()
+	// MiniMax-M3 shares its generation limit between thinking and the answer.
+	// Keep thinking for tool selection and use direct generation for synthesis.
+	if m.miniMaxM3 && len(model.GetCommonOptions(nil, opts...).Tools) == 0 {
+		opts = append(slices.Clone(opts), openai.WithExtraFields(map[string]any{
+			"reasoning_split": true,
+			"thinking":        map[string]string{"type": "disabled"},
+		}))
+	}
 	reply, err = m.inner.Generate(ctx, messages, opts...)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -177,9 +189,9 @@ func (g *protocolGuard) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.URL == nil || req.URL.String() != g.endpoint || req.Method != "POST" || req.Header.Get("Authorization") != "Bearer "+g.config.APIKey || req.Header.Get("X-App-Token") != "" || req.Body == nil {
 		return nil, Failure("MODEL_REQUEST_INVALID")
 	}
-	body, err := io.ReadAll(io.LimitReader(req.Body, MaxRequestBytes+1))
+	body, err := io.ReadAll(io.LimitReader(req.Body, workload.MaxModelRequestBytes+1))
 	req.Body.Close()
-	if err != nil || len(body) > MaxRequestBytes {
+	if err != nil || len(body) > workload.MaxModelRequestBytes {
 		return nil, Failure("MODEL_REQUEST_TOO_LARGE")
 	}
 	var tree any
@@ -207,17 +219,20 @@ func (g *protocolGuard) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, Failure("MODEL_PROTOCOL_INVALID")
 	}
 	defer response.Body.Close()
+	if response.StatusCode == http.StatusTooManyRequests {
+		return nil, Failure("MODEL_RATE_LIMITED")
+	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return nil, Failure("UPSTREAM_HTTP_ERROR")
 	}
-	data, err := io.ReadAll(io.LimitReader(response.Body, MaxResponseBytes+1))
+	data, err := io.ReadAll(io.LimitReader(response.Body, workload.MaxModelResponseBytes+1))
 	if err != nil {
 		if req.Context().Err() != nil {
 			return nil, req.Context().Err()
 		}
 		return nil, Failure("MODEL_RESPONSE_READ_FAILED")
 	}
-	if len(data) > MaxResponseBytes {
+	if len(data) > workload.MaxModelResponseBytes {
 		return nil, Failure("MODEL_RESPONSE_TOO_LARGE")
 	}
 	if json.Unmarshal(data, &tree) != nil || containsSensitive(tree, g.config.SensitiveValues) {

@@ -63,7 +63,7 @@ func (a *queryAdapter) Invoke(ctx context.Context, name, args string) (string, e
 	}
 }
 func (a *queryAdapter) ValidateFinal(text string) (json.RawMessage, error) {
-	output, e := a.service.ValidateFinal(text)
+	output, e := a.service.NormalizeModelFinal(text)
 	if e != nil {
 		return nil, agentrun.Controlled("MODEL_OUTPUT_INVALID")
 	}

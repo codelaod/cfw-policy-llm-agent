@@ -67,7 +67,7 @@ export async function resolveGuidance(item: GuidanceItem, context: GuidanceConte
     if (!item.intent.text?.trim()) missing('引导没有可预填的内容。')
     if (item.intent.action === 'explain_report') {
       const reportID = item.intent.context_report_id, fixedID = item.intent.snapshot_id
-      if (!reportID || !fixedID || !item.intent.text.includes(reportID) || context.reportID && context.reportID !== reportID || item.effects.allow_cloud_reads || item.intent.mode !== 'rules_and_agent' || item.intent.data_policy !== 'pinned_snapshot') missing('历史解释缺少原报告、固定资料或明确的零云模式。')
+      if (!reportID || !fixedID || !item.intent.text.includes(reportID) || context.reportID && context.reportID !== reportID || item.effects.allow_cloud_reads || (item.intent.mode !== 'rules_and_agent' && item.intent.mode !== 'rules_only') || item.intent.data_policy !== 'pinned_snapshot') missing('历史解释缺少原报告、固定资料或明确的零云模式。')
       const report = await api.report(reportID!)
       if (report.id !== reportID || !report.job_id || jobID && report.job_id !== jobID || auditID && report.audit_id !== auditID) missing('历史解释报告与原任务不一致。')
       const producer = await api.job(report.job_id!)
@@ -104,7 +104,7 @@ export async function resolveGuidance(item: GuidanceItem, context: GuidanceConte
     const report = await api.report(id)
     if (report.id !== id || jobID && report.job_id && report.job_id !== jobID || jobID && report.audit_id !== producerAuditID || auditID && report.audit_id !== auditID) missing('报告与原任务不一致。')
     if (report.job_id) { const producer = await api.job(report.job_id); if (conversation && producer.conversation_id !== conversation) missing('报告不属于原会话。') }
-    return { kind: 'route', route: target.type === 'report_review' ? { path: '/findings', query: { audit_id: report.audit_id } } : target.type === 'report_comparison' && report.job_id ? { path: `/audits/${encodeURIComponent(report.job_id)}` } : { path: `/reports/${encodeURIComponent(id)}`, ...(item.behavior === 'open_plan_preview' ? { hash: '#report-recheck' } : {}) }, message: item.behavior === 'open_plan_preview' ? '已打开原报告。核对对象与资料后，仍需单独预览并接受新计划。' : '' }
+    return { kind: 'route', route: target.type === 'report_review' ? { path: '/findings', query: { audit_id: report.audit_id } } : target.type === 'report_comparison' && report.job_id ? { path: `/audits/${encodeURIComponent(report.job_id)}` } : { path: `/reports/${encodeURIComponent(id)}`, ...(item.behavior === 'open_plan_preview' ? { hash: '#report-recheck' } : item.intent.action === 'explain_report' ? { hash: '#report-content' } : {}) }, message: item.behavior === 'open_plan_preview' ? '已打开原报告。核对对象与资料后，仍需单独预览并接受新计划。' : '' }
   }
   if (jobID) {
     const result = await api.jobResult(jobID), fixed = result.snapshot_id || result.audit?.snapshot_id || ''

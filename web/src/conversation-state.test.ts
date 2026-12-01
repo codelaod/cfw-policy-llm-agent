@@ -79,13 +79,40 @@ test('proposal acceptance is explicit and an unknown result retries the same pro
   await subject.controller.accept()
   const accepts = subject.calls.filter(item => item.kind === 'accept'); assert.deepEqual(accepts[1], accepts[0]); assert.equal(subject.workspace.jobs.value.length, 1)
 })
-test('changing options or selecting a different pinned input prevents accepting the old proposal', async () => {
+test('only explicitly changed options prevent accepting the saved proposal', async () => {
   const subject = setup(); subject.intents.value['conversation-one'] = intentFixture()
   subject.controller.editor.value.mode = 'rules_and_agent'
   assert.equal(subject.controller.optionsChanged.value, true); await subject.controller.accept(); assert.equal(subject.calls.length, 0)
   subject.controller.resetOptions(); assert.equal(subject.controller.canAccept.value, true)
   subject.intents.value['conversation-one']!.data_policy = { mode: 'pinned_snapshot', snapshot_id: 'original-input' }; subject.controller.resetOptions(); subject.workspace.snapshotID.value = 'different-input'
+  assert.equal(subject.controller.canAccept.value, true)
+  subject.controller.editor.value.dataPolicyEdited = true
   assert.equal(subject.controller.canAccept.value, false)
+  subject.controller.resetOptions(); assert.equal(subject.controller.canAccept.value, true)
+})
+test('a follow-up keeps the saved pinned input until a new input is explicitly chosen', async () => {
+  const subject = setup(), editor = subject.controller.editor.value
+  const original = intentResponseFixture()
+  original.intent!.data_policy = { mode: 'pinned_snapshot', snapshot_id: 'original-input' }
+  subject.intents.value['conversation-one'] = original.intent
+  subject.controller.resetOptions()
+  subject.workspace.snapshotID.value = 'different-input'
+  subject.handlers.turn = async () => original
+
+  await subject.controller.send('再次审计同一对象')
+  const first = subject.calls.find(item => item.kind === 'turn')!.body as IntentTurnRequest
+  assert.equal(first.data_policy, undefined)
+
+  editor.dataPolicyEdited = true
+  subject.handlers.turn = async () => { throw new TypeError('synthetic lost acknowledgement') }
+  editor.text = '核对改选后的资料'
+  await subject.controller.send()
+  subject.workspace.snapshotID.value = 'another-input'
+  subject.handlers.turn = async () => original
+  await subject.controller.send()
+  const [, replacement, retry] = subject.calls.filter(item => item.kind === 'turn')
+  assert.deepEqual((replacement!.body as IntentTurnRequest).data_policy, { mode: 'pinned_snapshot', snapshot_id: 'different-input' })
+  assert.deepEqual(retry, replacement)
 })
 test('each conversation keeps its own unsaved editor and a late reply cannot replace the other editor or messages', async () => {
   const subject = setup(); let release!: (value: IntentTurnResponse) => void

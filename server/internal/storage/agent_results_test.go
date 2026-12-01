@@ -77,6 +77,10 @@ func e3AgentResultCase(t *testing.T, kind string) (*Store, Job, AgentContent) {
 func TestE3AgentResultStoresImmutableBoundContentWithoutChangingRules(t *testing.T) {
 	ctx := context.Background()
 	store, job, content := e3AgentResultCase(t, "audit")
+	content.Output.Explanation = strings.Repeat("基于固定资料，建议人工核对业务要求与覆盖限制。", 100)
+	for range 16 {
+		content.Output.Questions = append(content.Output.Questions, strings.Repeat("请核对已采用的业务要求以及资料的覆盖范围。", 32))
+	}
 	_, original, err := store.ReadJobAudit(ctx, job.ID)
 	if err != nil || original == nil {
 		t.Fatal(err)
@@ -168,12 +172,14 @@ func TestE3AgentResultRejectsForeignOrUnlicensedContent(t *testing.T) {
 				if err = store.db.Exec("UPDATE execution_plans SET body=? WHERE id=?", string(body), plan.ID).Error; err != nil {
 					t.Fatal(err)
 				}
-			case "model-limit":
-				content.ModelCalls = 7
+			case "model-limit", "assistant-model-limit":
+				plan, err := store.GetPlan(ctx, job.PlanID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				content.ModelCalls = plan.Workload.Limits.MaxRounds + 1
 			case "tool-limit":
 				content.ToolCalls = 13
-			case "assistant-model-limit":
-				content.ModelCalls = 7
 			case "assistant-tool-limit":
 				content.ToolCalls = 9
 			case "context-overstated":

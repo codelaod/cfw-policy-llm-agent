@@ -336,20 +336,23 @@ func (b *guidanceBuilder) refresh() {
 }
 
 func (b *guidanceBuilder) explainHistory() {
-	model := b.context.Mode == "rules_and_agent" && b.context.ModelReady && !b.context.HasSavedExplanation
-	if model {
-		item := b.add("GDE-05", "解释这份旧报告的发现与原时点限制", "explain_report", "fill_input", "composer", "", []string{"conversation_id", "report_id", "snapshot_id"}, GuidanceEffects{}, false, "send_preview_then_accept", "keep_original_input_and_time")
+	if b.context.HasSavedExplanation {
+		item := b.add("GDE-05", "查看原报告内容", "explain_report", "navigate_local", "report", b.context.Refs.ReportID, []string{"report_id"}, GuidanceEffects{}, false, "keep_original_input_and_time")
 		if item != nil {
-			item.Intent.Text = "请使用模型解释固定报告 " + b.context.Refs.ReportID + " 的发现、依据和原时点限制。"
 			item.Intent.ContextReportID = b.context.Refs.ReportID
-			item.Intent.Mode, item.Intent.DataPolicy, item.Intent.SnapshotID = "rules_and_agent", "pinned_snapshot", b.context.Refs.SnapshotID
+			item.Intent.DataPolicy = "pinned_snapshot"
 		}
 		return
 	}
-	item := b.add("GDE-05", "解释这份旧报告的发现与原时点限制", "explain_report", "navigate_local", "report", b.context.Refs.ReportID, []string{"report_id"}, GuidanceEffects{}, false, "keep_original_input_and_time")
+	mode, request := "rules_only", "请解释固定报告 "
+	if b.context.Mode == "rules_and_agent" && b.context.ModelReady {
+		mode, request = "rules_and_agent", "请使用模型解释固定报告 "
+	}
+	item := b.add("GDE-05", "解释这份旧报告的发现与原时点限制", "explain_report", "fill_input", "composer", "", []string{"conversation_id", "report_id", "snapshot_id"}, GuidanceEffects{}, false, "send_preview_then_accept", "keep_original_input_and_time")
 	if item != nil {
+		item.Intent.Text = request + b.context.Refs.ReportID + " 的发现、依据和原时点限制。"
 		item.Intent.ContextReportID = b.context.Refs.ReportID
-		item.Intent.DataPolicy = "pinned_snapshot"
+		item.Intent.Mode, item.Intent.DataPolicy, item.Intent.SnapshotID = mode, "pinned_snapshot", b.context.Refs.SnapshotID
 	}
 }
 

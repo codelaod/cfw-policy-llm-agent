@@ -815,7 +815,6 @@ func applyAcceptedBusiness(tx *gorm.DB, a preparedAcceptance, in domain.Input) (
 		}
 	}
 	in.Baseline.Exceptions = []domain.Exception{}
-	in.ProfileVersion, in.IntentVersion = "unknown", "unknown"
 	heads := []AssetHeadVersion{}
 	profiles, intents := []string{}, []string{}
 	for i := range in.Assets {
@@ -862,14 +861,8 @@ func applyAcceptedBusiness(tx *gorm.DB, a preparedAcceptance, in domain.Input) (
 		}
 		heads = append(heads, head)
 	}
-	if len(profiles) != 0 {
-		sort.Strings(profiles)
-		in.ProfileVersion = "profile-set_" + requestDigest(profiles)[:32]
-	}
-	if len(intents) != 0 {
-		sort.Strings(intents)
-		in.IntentVersion = "intent-set_" + requestDigest(intents)[:32]
-	}
+	in.ProfileVersion = businessSetVersion(in.SourceKind, "profile", in.ProfileVersion, profiles)
+	in.IntentVersion = businessSetVersion(in.SourceKind, "intent", in.IntentVersion, intents)
 	return in, heads, nil
 }
 

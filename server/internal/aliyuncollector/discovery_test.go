@@ -141,7 +141,7 @@ func TestDiscoveryLongTokenCycleDoesNotBecomeExhausted(t *testing.T) {
 	}
 }
 
-func TestDiscoveryECSTotalCountMismatchStaysIncompleteAcrossContinuation(t *testing.T) {
+func TestDiscoveryECSFollowsTokenWhenProviderTotalIsZero(t *testing.T) {
 	for _, continued := range []bool{false, true} {
 		t.Run(fmt.Sprint(continued), func(t *testing.T) {
 			r := &fixtureReader{read: func(_ string, q map[string]string) (json.RawMessage, error) {
@@ -149,7 +149,7 @@ func TestDiscoveryECSTotalCountMismatchStaysIncompleteAcrossContinuation(t *test
 				if continued && q["NextToken"] == "" {
 					next, id = "next-page", "i-first"
 				}
-				return json.Marshal(map[string]any{"TotalCount": 3, "NextToken": next, "Instances": map[string]any{"Instance": []any{instanceRow(id)}}})
+				return json.Marshal(map[string]any{"TotalCount": 0, "NextToken": next, "Instances": map[string]any{"Instance": []any{instanceRow(id)}}})
 			}}
 			s := Selector{Region: "cn-hangzhou", Type: "ecs", MaxObjects: 20}
 			if continued {
@@ -166,8 +166,8 @@ func TestDiscoveryECSTotalCountMismatchStaysIncompleteAcrossContinuation(t *test
 				s.Cursor = out.NextCursor
 				out, e = Discover(context.Background(), r, discoveryConfig(), s)
 			}
-			if e != nil || out.Coverage.Complete || out.Exhausted || !strings.Contains(strings.Join(out.Coverage.Limitations, ","), "DISCOVERY_ENUMERATION_UNVERIFIED") {
-				t.Fatalf("provider total mismatch became exhausted/complete: %v %+v", e, out)
+			if e != nil || !out.Exhausted || (!continued && !out.Coverage.Complete) || len(out.Resources) != 1 || out.Resources[0].ResourceID != "i-final" {
+				t.Fatalf("provider total overrode token pagination: %v %+v", e, out)
 			}
 		})
 	}

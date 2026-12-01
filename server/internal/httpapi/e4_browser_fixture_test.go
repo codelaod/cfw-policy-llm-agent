@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -146,43 +147,64 @@ func startE4Fixture(t *testing.T, privateDir string, failure ...string) *e4Fixtu
 
 func TestE4BrowserFixtureSmoke(t *testing.T) {
 	f := startE4Fixture(t, t.TempDir())
-	for _, scope := range f.plans.Cloud.Options().Scopes {
-		if scope.Scope.Direction != "in" && scope.Scope.Boundary != "nat" {
-			continue
-		}
-		conv, err := f.store.CreateConversation(context.Background(), "人工云协议烟测", scope.Scope.Ref)
-		if err != nil {
-			t.Fatal(err)
-		}
-		selection := app.PlanSelection{Kind: "assets", AssetIDs: []string{"i-synthetic-browser"}}
-		if scope.Scope.Boundary == "nat" {
-			selection = app.PlanSelection{Kind: "gateway_policy", GatewayRef: scope.Scope.GatewayRef}
-		}
-		preview, err := f.plans.Preview(context.Background(), app.PlanRequest{Kind: "collect", ConversationID: conv.ID, DataSourceID: f.plans.Cloud.SourceRef, PolicyScopeRef: scope.Scope.Ref, Selection: selection, DataPolicy: app.DataPolicy{Mode: "force_refresh"}, BaselineVersionID: audit.ProjectBaseline().Version, Mode: "rules_only"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		job, _, err := f.engine.EnqueuePlan(context.Background(), preview.ID, "smoke-"+rand.Text(), f.plans.ConfigRevision)
-		if err != nil {
-			t.Fatal(err)
-		}
-		deadline := time.Now().Add(10 * time.Second)
-		for {
-			job, err = f.store.Get(context.Background(), job.ID)
+	options, err := f.plans.Cloud.Options(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, boundary := range []string{"internet/in", "internet/out", "nat/out"} {
+		t.Run(boundary, func(t *testing.T) {
+			index := slices.IndexFunc(options.Scopes, func(option app.CollectionScope) bool {
+				return option.Scope.Boundary+"/"+option.Scope.Direction == boundary
+			})
+			if index < 0 {
+				t.Fatal("configured scope is missing")
+			}
+			scope := options.Scopes[index]
+			conv, err := f.store.CreateConversation(context.Background(), "人工云协议烟测", scope.Scope.Ref)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if storage.Terminal(job.Status) {
-				break
+			selection := app.PlanSelection{Kind: "assets", AssetIDs: []string{"i-synthetic-browser"}}
+			if scope.Scope.Boundary == "nat" {
+				selection = app.PlanSelection{Kind: "gateway_policy", GatewayRef: scope.Scope.GatewayRef}
 			}
-			if time.Now().After(deadline) {
-				t.Fatal("cloud fixture did not finish")
+			preview, err := f.plans.Preview(context.Background(), app.PlanRequest{Kind: "collect", ConversationID: conv.ID, DataSourceID: f.plans.Cloud.SourceRef, PolicyScopeRef: scope.Scope.Ref, Selection: selection, DataPolicy: app.DataPolicy{Mode: "force_refresh"}, BaselineVersionID: audit.ProjectBaseline().Version, Mode: "rules_only"})
+			if err != nil {
+				t.Fatal(err)
 			}
-			time.Sleep(20 * time.Millisecond)
-		}
-		if job.Status != "completed" {
-			t.Fatal("cloud fixture incomplete", job.Status, job.ErrorCode)
-		}
+			job, _, err := f.engine.EnqueuePlan(context.Background(), preview.ID, "smoke-"+rand.Text(), f.plans.ConfigRevision)
+			if err != nil {
+				t.Fatal(err)
+			}
+			deadline := time.Now().Add(10 * time.Second)
+			for {
+				job, err = f.store.Get(context.Background(), job.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if storage.Terminal(job.Status) {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("cloud fixture did not finish")
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+			if job.Status != "completed" {
+				t.Fatalf("%s/%s fixture incomplete: %s (%s)", scope.Scope.Boundary, scope.Scope.Direction, job.Status, job.ErrorCode)
+			}
+			view, err := f.store.ReadJobWorkspace(context.Background(), job.ID)
+			if err != nil || !view.InputSealed || view.CloudResult == nil {
+				t.Fatalf("%s/%s fixture did not seal collected input: %v", scope.Scope.Boundary, scope.Scope.Direction, err)
+			}
+			snapshot, err := f.store.GetSnapshot(context.Background(), view.SnapshotID)
+			if err != nil || snapshot.Input.Scope.Ref != scope.Scope.Ref || len(snapshot.Input.Policies) != 1 {
+				t.Fatalf("%s/%s fixture lost its policy partition: %v", scope.Scope.Boundary, scope.Scope.Direction, err)
+			}
+			if scope.Scope.Boundary == "internet" && snapshot.Input.Policies[0].ID != "acl-synthetic-"+scope.Scope.Direction {
+				t.Fatalf("%s fixture did not read its own rule", scope.Scope.Direction)
+			}
+		})
 	}
 }
 

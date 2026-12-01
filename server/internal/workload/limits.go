@@ -8,7 +8,16 @@ import (
 
 const MaxCounter = 1_000_000_000
 const DefaultProfileRef = "default"
+const DefaultModelTimeoutSeconds = 120
 const MaxSeconds = int64(math.MaxInt64) / int64(time.Second)
+
+// These byte limits protect local memory independently of provider token limits.
+const MaxModelRequestBytes = 1 << 20
+const MaxModelResponseBytes = 2 << 20
+
+// These limits match the persisted result and public message formats.
+const MaxAgentResultBytes = 256 << 10
+const MaxConversationMessageBytes = 16 << 10
 
 var ErrInvalid = errors.New("EXECUTION_CONFIG_INVALID")
 
@@ -24,7 +33,7 @@ type Limits struct {
 }
 
 func Default(kind string) Limits {
-	l := Limits{QueueSeconds: 120, ExecutionSeconds: 240, MaxRounds: 6, AssetsPerBatch: 50, MaxPolicies: 1000, MaxQueryCells: 50000}
+	l := Limits{QueueSeconds: 600, ExecutionSeconds: 600, MaxRounds: 12, AssetsPerBatch: 50, MaxPolicies: 1000, MaxQueryCells: 50000}
 	if kind == "e0_probe" {
 		l.ExecutionSeconds = 30
 	}

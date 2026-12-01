@@ -180,6 +180,6 @@ func (s *IntentService) prepareBatchResources(ctx context.Context, c storage.Con
 	}
 	count := (len(resources) + p.Batch.Size - 1) / p.Batch.Size
 	in.Status = "ready_for_confirmation"
-	in.Proposal = &domain.ActionProposal{Summary: fmt.Sprintf("完整选择%d个ECS，在同一%s/%s分区内串行处理%d批，每批最多%d个。", len(resources), in.Boundary, in.Direction, count, p.Batch.Size), Gaps: gaps, Warnings: []string{sourceWarning, "所有批次共用本次任务的截止时间、Agent轮数上限和一个会话活动位。", "每批保留独立时点、固定输入和报告，任务汇总已覆盖、失败和未处理对象。", "任务超时、Agent轮数用完或发生不可恢复的错误时，停止开启新批次。已有报告仍可查看。"}, Effects: domain.ProposalEffects{AllowCloudReads: p.EffectCeiling.AllowCloudReads, AllowModelRequests: p.EffectCeiling.AllowModelRequests}, Status: "ready"}
+	in.Proposal = &domain.ActionProposal{Summary: fmt.Sprintf("完整选择%d个ECS，在同一%s/%s分区内串行处理%d批，每批最多%d个。", len(resources), in.Boundary, in.Direction, count, p.Batch.Size), Gaps: gaps, Warnings: []string{sourceWarning, "所有批次共用本次任务的截止时间、Agent轮数上限和一个会话活动位。", "每批保留独立时点、固定输入和报告，任务汇总已覆盖、失败和未处理对象。", "Agent轮数用完或已用轮数无法确认时，余下批次继续采集和执行规则。任务超时或发生不可恢复的错误时停止。"}, Effects: domain.ProposalEffects{AllowCloudReads: p.EffectCeiling.AllowCloudReads, AllowModelRequests: p.EffectCeiling.AllowModelRequests}, Status: "ready"}
 	return "已准备完整范围的串行分批计划，请核对所有对象、批数、资料与总效果后接受。接受一次后自动推进，不需要逐批点击。", p, nil
 }

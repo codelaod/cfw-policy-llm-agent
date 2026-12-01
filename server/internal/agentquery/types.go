@@ -7,7 +7,7 @@ import (
 )
 
 const MaxArgumentsBytes = 4 << 10
-const MaxOutputBytes = 32 << 10
+const maxToolResultBytes = 32 << 10
 
 var (
 	ErrInput       = errors.New("QUERY_INPUT_INVALID")
@@ -71,7 +71,7 @@ type Output struct {
 type RoleCandidate struct {
 	AssetRef              string   `json:"asset_ref"`
 	ServiceRef            string   `json:"service_ref,omitempty"`
-	Role                  string   `json:"role"`
+	Role                  string   `json:"role" jsonschema:"enum=web,enum=database,enum=management,enum=middleware,enum=cache,enum=queue,enum=background,enum=unknown"`
 	SupportingEvidence    []string `json:"supporting_evidence"`
 	ContradictingEvidence []string `json:"contradicting_evidence"`
 	Unknowns              []string `json:"unknowns"`
@@ -86,9 +86,9 @@ type Recommendation struct {
 	BusinessRef    string   `json:"business_ref,omitempty"`
 	FindingRef     string   `json:"finding_ref,omitempty"`
 	Action         string   `json:"action,omitempty"`
-	AccessRef      string   `json:"access_ref,omitempty"`
-	Field          string   `json:"field,omitempty"`
-	ComponentTopic string   `json:"component_topic,omitempty"`
+	AccessRef      string   `json:"access_ref,omitempty" jsonschema_description:"仅 policy_change 的 conditional_restrict 或 conditional_allow_required 填写"`
+	Field          string   `json:"field,omitempty" jsonschema_description:"仅 policy_change 填写，入向为 source，出向为 destination"`
+	ComponentTopic string   `json:"component_topic,omitempty" jsonschema_description:"仅 component_consideration 填写，使用任务资料中给出的适用主题"`
 	Conditions     []string `json:"conditions"`
 	Impact         string   `json:"impact"`
 	ManualNextStep string   `json:"manual_next_step"`

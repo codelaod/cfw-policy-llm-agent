@@ -6,6 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"cfw-policy-llm-agent/server/internal/workload"
 	"gorm.io/gorm"
 )
 
@@ -230,7 +231,7 @@ func (s *Store) SelectCurrentConversation(ctx context.Context, id string, expect
 }
 
 func normalizeMessage(input MessageInput) (MessageInput, error) {
-	if !validKey(input.ClientMessageID) || strings.TrimSpace(input.PublicText) == "" || len(input.PublicText) > 16<<10 || !utf8.ValidString(input.PublicText) || len(input.PolicyScopeRef) > 128 || len(input.JobID) > 128 || len(input.RefID) > 128 {
+	if !validKey(input.ClientMessageID) || strings.TrimSpace(input.PublicText) == "" || len(input.PublicText) > workload.MaxConversationMessageBytes || !utf8.ValidString(input.PublicText) || len(input.PolicyScopeRef) > 128 || len(input.JobID) > 128 || len(input.RefID) > 128 {
 		return input, ErrInputInvalid
 	}
 	if !enum(input.Role, "user", "assistant", "event") {

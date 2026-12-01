@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"cfw-policy-llm-agent/server/internal/modelprotocol"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 )
@@ -91,8 +92,8 @@ func TestRecoveryAfterHTTPBeforeAgentSaveKeepsLogicalCountsUnknown(t *testing.T)
 	if e != nil {
 		t.Fatal(e)
 	}
-	if _, e = m.Generate(ctx, []*schema.Message{schema.UserMessage("本机人工请求，仅用于模拟结果保存前中断。")}, model.WithTemperature(f.protocol.Sampling.Temperature), model.WithTopP(f.protocol.Sampling.TopP)); e == nil {
-		t.Fatal("HTTP error fixture unexpectedly succeeded")
+	if _, e = m.Generate(ctx, []*schema.Message{schema.UserMessage("本机人工请求，仅用于模拟结果保存前中断。")}, model.WithTemperature(f.protocol.Sampling.Temperature), model.WithTopP(f.protocol.Sampling.TopP)); modelprotocol.ErrorCode(e) != "MODEL_RATE_LIMITED" {
+		t.Fatal("upstream rejection must be classified as rate limiting")
 	}
 	if e = f.store.FinishWithCode(ctx, a.JobID, "interrupted", "FIXTURE_PROCESS_INTERRUPTED"); e != nil {
 		t.Fatal(e)

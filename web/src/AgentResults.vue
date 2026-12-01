@@ -43,7 +43,7 @@ const basisText = computed(() => ({ synthetic_assumption: '仅人工构造案例
         <div><dt>逻辑模型轮次／工具调用</dt><dd>{{ countText(content?.model_calls) }} / {{ countText(content?.tool_calls) }}</dd></div>
         <div><dt>历史披露</dt><dd>{{ content?.context?.disclosure_version || '版本未知' }}；纳入 {{ countText(content?.context?.included_messages) }} 条，排除 {{ countText(content?.context?.excluded_messages) }} 条；{{ content?.context?.truncated === true ? '历史已截断' : content?.context?.truncated === false ? '未截断' : '截断状态未知' }}</dd></div>
       </dl>
-      <p v-if="content?.error_code" class="notice notice-warning" role="status">本轮模型补充未完成。{{ audit ? '本任务已保存的规则结果仍可审阅。' : '本任务没有经校验的模型补充输出。' }}受控状态：<code>{{ content.error_code }}</code>。</p>
+      <p v-if="content?.error_code" class="notice notice-warning" role="status">{{ content.error_code === 'MODEL_RATE_LIMITED' ? '模型服务暂时限制请求（HTTP 429）。' : '本轮模型补充未完成。' }}{{ audit ? '本任务已保存的规则结果仍可审阅。' : '本任务没有经校验的模型补充输出。' }}受控状态：<code>{{ content.error_code }}</code>。</p>
       <template v-if="output">
         <section class="agent-explanation"><h3>模型解释</h3><p>{{ output.explanation }}</p></section>
         <section v-if="output.roles?.length" class="agent-candidates" aria-labelledby="agent-roles-title">

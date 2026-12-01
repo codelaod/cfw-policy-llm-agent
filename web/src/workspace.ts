@@ -3,7 +3,7 @@ import { ApiError, ProtocolError, isTerminal } from './api.ts'
 import { WorkspaceClient } from './workspace-api.ts'
 import { LatestRead, mergeJobs } from './workspace-state.ts'
 import { modelCapability } from './agent-view.ts'
-import type { Capabilities, Conversation, ConversationMessage, Job, Page, ReportRecord, Snapshot, ConversationIntent, IntentTurnResponse, ResourceGroupResult } from './workspace-types.ts'
+import type { AuditInput, Capabilities, Conversation, ConversationMessage, Job, Page, ReportRecord, Snapshot, ConversationIntent, IntentTurnResponse, ResourceGroupResult } from './workspace-types.ts'
 
 export function errorText(error: unknown): string {
   if (error instanceof ProtocolError) return error.message
@@ -14,6 +14,11 @@ export function errorText(error: unknown): string {
       CONVERSATION_BUSY: '当前会话已有未结束任务，请查看该任务或明确取消。', TURN_IN_PROGRESS: '当前会话已有未结束任务，请查看该任务或明确取消。',
       IDEMPOTENCY_CONFLICT: '原请求标识与本次内容不一致，请先核对服务端记录。', MODEL_NOT_CONFIGURED: '模型尚未配置，草稿已保留；仍可手工确认资料并运行规则审计。',
       MODEL_UNAVAILABLE: '模型当前不可用，规则与已保存资料仍可使用。', INVALID_REQUEST: '输入未通过校验，请核对字段、范围及明确的访问要求。', SCOPE_DENIED: '所选对象或会话与固定资料范围不一致，请重新核对。', CONVERSATION_ARCHIVED: '当前会话已归档，请选择或新建可用会话。', QUEUE_FULL: '待执行任务已满，请等待现有任务结束。', INPUT_INVALID: '输入未通过校验，请核对字段、范围及明确的访问要求。',
+      INVALID_IMPORT: '离线资料未通过校验，请核对规范化 JSON 字段和审计基线。',
+      INVALID_IMPORT_VERSION: '离线资料版本不受支持，请按当前版本生成资料后重试。',
+      INVALID_IMPORT_SCOPE: '离线资料范围不匹配，请核对审计边界、所选资产及策略归属。',
+      INVALID_IMPORT_OBJECT_LIMIT: '离线资料包含的对象过多，请缩小导入范围后重试。',
+      PAYLOAD_TOO_LARGE: '输入内容过大，请缩小资料范围后重试。',
       UNSUPPORTED_INPUT: '当前输入包含未支持的条件，请保留原资料并缩小可计算范围。', INVALID_EVENT_CURSOR: '事件游标与任务记录不一致，请从头只读恢复。',
       STORAGE_BUSY: '本地保存暂时繁忙，草稿未确认保存；请以原请求标识重试。', STORAGE_UNAVAILABLE: '本地保存未确认成功，草稿和原请求标识已保留。',
       SOURCE_NOT_CONFIGURED: '当前没有就绪的真实只读来源，可先使用人工样例或导入。', QUEUE_LIMIT: '待执行任务已满，请等待现有任务结束。',
@@ -26,6 +31,10 @@ export function errorText(error: unknown): string {
     return known[error.code] ?? `请求未完成（${error.code}），请保留当前草稿并核对记录。`
   }
   return error instanceof Error && !/^fetch|network|failed to fetch/i.test(error.message) ? error.message : '连接未确认成功，当前草稿已保留；不会自动重发操作。'
+}
+
+export function inputDeclaredComplete(completeness: AuditInput['completeness']): boolean {
+  return completeness.declared && completeness.enumeration_complete && completeness.known_gaps.length === 0
 }
 
 export const sourceLabel = (value?: string) => ({ synthetic: '人工构造', imported: '导入声明', live_readonly: '只读观测' }[value ?? ''] ?? '来源待核对')

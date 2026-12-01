@@ -3,6 +3,7 @@ package modelprotocol_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,7 @@ import (
 	"cfw-policy-llm-agent/server/internal/modelprotocol"
 	"cfw-policy-llm-agent/server/internal/outbound"
 	"cfw-policy-llm-agent/server/internal/storage"
+	"cfw-policy-llm-agent/server/internal/workload"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 )
@@ -57,7 +59,7 @@ func protocolCase(t *testing.T, handler http.HandlerFunc, maximum ...time.Durati
 	if len(maximum) > 0 {
 		timeout = maximum[0]
 	}
-	manager, err := outbound.NewManager(store, outbound.Config{Revision: plans.ConfigRevision, Sources: []outbound.Source{{Ref: "configured-model", Class: "model", Origin: upstream.URL, AllowLoopbackHTTP: true, Routes: []outbound.Route{{Method: "POST", Path: "/v1/chat/completions"}}, MaxResponseBytes: 256 << 10, Timeout: timeout}}})
+	manager, err := outbound.NewManager(store, outbound.Config{Revision: plans.ConfigRevision, Sources: []outbound.Source{{Ref: "configured-model", Class: "model", Origin: upstream.URL, AllowLoopbackHTTP: true, Routes: []outbound.Route{{Method: "POST", Path: "/v1/chat/completions"}}, MaxResponseBytes: workload.MaxModelResponseBytes, Timeout: timeout}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,6 +71,27 @@ func protocolCase(t *testing.T, handler http.HandlerFunc, maximum ...time.Durati
 	return factory, store, j
 }
 
+func TestModelAdapterDistinguishesUpstreamRateLimit(t *testing.T) {
+	const privateBody = "PRIVATE_PROVIDER_RATE_LIMIT_DETAILS"
+	factory, store, job := protocolCase(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = io.WriteString(w, privateBody)
+	})
+	ctx := context.Background()
+	model, err := factory.NewModel(ctx, job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = model.Generate(ctx, []*schema.Message{schema.UserMessage("query")})
+	if modelprotocol.ErrorCode(err) != "MODEL_RATE_LIMITED" || strings.Contains(err.Error(), privateBody) {
+		t.Fatal("upstream rate limit must have a controlled code without the provider response")
+	}
+	attempts, err := store.JobAttempts(ctx, job.ID)
+	if err != nil || len(attempts) != 1 || attempts[0].HTTPStatus != http.StatusTooManyRequests {
+		t.Fatal("expected one recorded upstream 429 without a retry", err)
+	}
+}
+
 func TestE3IndependentHTTPTimeoutDoesNotExposeWrappedEndpoint(t *testing.T) {
 	factory, _, job := protocolCase(t, func(w http.ResponseWriter, r *http.Request) { io.Copy(io.Discard, r.Body); <-r.Context().Done() }, 30*time.Millisecond)
 	m, err := factory.NewModel(context.Background(), job.ID)
@@ -78,6 +101,28 @@ func TestE3IndependentHTTPTimeoutDoesNotExposeWrappedEndpoint(t *testing.T) {
 	_, err = m.Generate(context.Background(), []*schema.Message{schema.UserMessage("query")})
 	if err == nil || strings.Contains(err.Error(), "127.0.0.1") || strings.Contains(err.Error(), "http:") {
 		t.Fatal("independent transport timeout leaked a wrapped private endpoint")
+	}
+}
+
+func TestModelAdapterAllowsEvidenceAndReasoningAboveFormerWireLimits(t *testing.T) {
+	const evidenceBytes = 192 << 10
+	const reasoningBytes = 320 << 10
+	factory, _, job := protocolCase(t, func(w http.ResponseWriter, r *http.Request) {
+		if size, err := io.Copy(io.Discard, r.Body); err != nil || size < evidenceBytes {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"id":"larger-evidence","choices":[{"index":0,"message":{"role":"assistant","content":"ok","reasoning_content":%q},"finish_reason":"stop"}]}`, strings.Repeat("r", reasoningBytes))
+	})
+	ctx := context.Background()
+	m, err := factory.NewModel(ctx, job.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply, err := m.Generate(ctx, []*schema.Message{schema.UserMessage(strings.Repeat("a", evidenceBytes))})
+	if err != nil || reply.Content != "ok" || len(reply.ReasoningContent) != reasoningBytes {
+		t.Fatal("larger valid evidence or reasoning was rejected", err)
 	}
 }
 
@@ -206,7 +251,7 @@ func TestE3ModelAdapterRejectsPrivateErrorBodyTruncationAndOversizedInput(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = m.Generate(context.Background(), []*schema.Message{schema.UserMessage(strings.Repeat("x", 129<<10))}); err == nil {
+	if _, err = m.Generate(context.Background(), []*schema.Message{schema.UserMessage(strings.Repeat("x", workload.MaxModelRequestBytes+1))}); err == nil {
 		t.Fatal("oversized request accepted")
 	}
 	usage, _ := store.AttemptUsage(context.Background(), "", job.ID)

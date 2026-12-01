@@ -10,10 +10,9 @@ import (
 	"cfw-policy-llm-agent/server/internal/agentquery"
 	"cfw-policy-llm-agent/server/internal/audit"
 	"cfw-policy-llm-agent/server/internal/domain"
+	"cfw-policy-llm-agent/server/internal/workload"
 	"gorm.io/gorm"
 )
-
-const MaxAgentContentBytes = 256 << 10
 
 type ContextCoverage struct {
 	IncludedMessages  int    `json:"included_messages"`
@@ -51,7 +50,7 @@ func migrateAgentResults(tx *gorm.DB) error {
 func validAgentErrorCode(code string) bool {
 	return enum(code,
 		"AGENT_EXECUTION_FAILED", "AGENT_MODEL_LIMIT", "AGENT_OUTPUT_INVALID", "AGENT_CONTEXT_REJECTED", "AGENT_CONTEXT_UNAVAILABLE", "AGENT_RESULT_SAVE_FAILED",
-		"MODEL_NOT_CONFIGURED", "MODEL_CONFIGURATION_INVALID", "MODEL_INITIALIZATION_FAILED", "MODEL_REQUEST_FAILED", "MODEL_PROTOCOL_INVALID", "MODEL_OUTPUT_INVALID", "MODEL_ADAPTER_FAILED", "MODEL_OUTPUT_FILTERED", "MODEL_OUTPUT_TRUNCATED", "MODEL_REQUEST_INVALID", "MODEL_REQUEST_TOO_LARGE", "MODEL_RESPONSE_READ_FAILED", "MODEL_RESPONSE_TOO_LARGE", "MODEL_STREAM_UNSUPPORTED", "MODEL_TEXT_PROJECTION_REJECTED", "MODEL_CALL_LIMIT", "TOOL_CALL_ID_INVALID", "TOOL_ARGUMENT_INVALID", "TOOL_REFERENCE_DENIED", "TOOL_EXECUTION_FAILED", "MODEL_TOOL_CALL_INVALID",
+		"MODEL_NOT_CONFIGURED", "MODEL_CONFIGURATION_INVALID", "MODEL_INITIALIZATION_FAILED", "MODEL_REQUEST_FAILED", "MODEL_RATE_LIMITED", "MODEL_PROTOCOL_INVALID", "MODEL_OUTPUT_INVALID", "MODEL_ADAPTER_FAILED", "MODEL_OUTPUT_FILTERED", "MODEL_OUTPUT_TRUNCATED", "MODEL_REQUEST_INVALID", "MODEL_REQUEST_TOO_LARGE", "MODEL_RESPONSE_READ_FAILED", "MODEL_RESPONSE_TOO_LARGE", "MODEL_STREAM_UNSUPPORTED", "MODEL_TEXT_PROJECTION_REJECTED", "MODEL_CALL_LIMIT", "TOOL_CALL_ID_INVALID", "TOOL_ARGUMENT_INVALID", "TOOL_REFERENCE_DENIED", "TOOL_EXECUTION_FAILED", "MODEL_TOOL_CALL_INVALID",
 		"QUERY_INPUT_INVALID", "QUERY_REFERENCE_DENIED", "QUERY_TOOL_UNKNOWN", "QUERY_OUTPUT_TOO_LARGE",
 		"REQUEST_CANCELLED", "REQUEST_DEADLINE_EXCEEDED", "EXECUTION_CLOSED", "EFFECT_DENIED", "CONFIGURATION_STALE", "ATTEMPT_RECORD_FAILED", "ADMISSION_UNAVAILABLE", "OUTBOUND_STOPPING", "DESTINATION_REFUSED", "UPSTREAM_TRANSPORT", "UPSTREAM_HTTP_ERROR", "UPSTREAM_READ", "UPSTREAM_RESPONSE_TOO_LARGE", "UPSTREAM_ENCODING_UNSUPPORTED", "UPSTREAM_PROTOCOL", "REDIRECT_REFUSED")
 }
@@ -63,9 +62,6 @@ func normalizeAgentContent(content AgentContent) (normalized AgentContent, body 
 	if content.Output != nil {
 		if content.ModelCalls < 1 || content.ErrorCode != "" {
 			return normalized, "", ErrInputInvalid
-		}
-		if _, err = marshalBounded(content.Output, agentquery.MaxOutputBytes); err != nil {
-			return normalized, "", err
 		}
 	} else if !validAgentErrorCode(content.ErrorCode) {
 		return normalized, "", ErrInputInvalid
@@ -80,7 +76,7 @@ func normalizeAgentContent(content AgentContent) (normalized AgentContent, body 
 			}
 		}
 	}
-	encoded, err := marshalBounded(content, MaxAgentContentBytes)
+	encoded, err := marshalBounded(content, workload.MaxAgentResultBytes)
 	if err != nil {
 		return normalized, "", err
 	}
@@ -99,7 +95,7 @@ func jobAgentResult(tx *gorm.DB, jobID string) (*AgentRecord, error) {
 	if r.RowsAffected == 0 {
 		return nil, nil
 	}
-	if len(record.Body) > MaxAgentContentBytes {
+	if len(record.Body) > workload.MaxAgentResultBytes {
 		return nil, ErrInputInvalid
 	}
 	decoder := json.NewDecoder(strings.NewReader(record.Body))

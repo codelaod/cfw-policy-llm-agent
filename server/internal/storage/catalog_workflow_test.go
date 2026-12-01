@@ -206,3 +206,30 @@ func TestCatalogueMissingRevisionRowCannotIssueStableCursor(t *testing.T) {
 	}
 	s.Close()
 }
+
+func TestNewerIncompleteCatalogueOverridesOlderCompleteCoverageWithinItsSelector(t *testing.T) {
+	s := collaborationStore(t)
+	ctx := context.Background()
+	broad := domain.CatalogueCoverage{
+		AccountRef: "account-a", ObservedAt: "2026-10-29T03:15:00+08:00", Complete: true,
+		Selector: domain.ResourceQuery{Region: "cn-hangzhou", ResourceType: "ecs"},
+	}
+	narrow := broad
+	narrow.ObservedAt, narrow.Complete = "2026-10-28T19:16:00Z", false
+	narrow.Selector.Tags = map[string]string{"tier": "web"}
+	for _, observation := range []domain.CatalogueCoverage{narrow, broad} {
+		if err := s.UpsertResources(ctx, "cloud", nil, observation); err != nil {
+			t.Fatal(err)
+		}
+	}
+	filter := ResourceFilter{SourceRef: "cloud", AccountRef: broad.AccountRef, Region: "cn-hangzhou", ResourceType: "ecs"}
+	whole, err := s.SearchResources(ctx, filter, "", 100)
+	if err != nil || !whole.Coverage.Complete || whole.Coverage.ObservedAt != broad.ObservedAt {
+		t.Fatal("narrow coverage cannot change a different queried scope", whole.Coverage, err)
+	}
+	filter.Tags = narrow.Selector.Tags
+	specific, err := s.SearchResources(ctx, filter, "", 100)
+	if err != nil || specific.Coverage.Complete || specific.Coverage.ObservedAt != narrow.ObservedAt {
+		t.Fatal("old full enumeration hid the newer matching partial observation", specific.Coverage, err)
+	}
+}

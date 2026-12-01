@@ -425,17 +425,7 @@ func Discover(ctx context.Context, reader Reader, cfg Config, s Selector) (out D
 			} else if json.Unmarshal(value, &nextToken) != nil || len(nextToken) > 4096 {
 				return out, Failure("PROVIDER_RESPONSE_INVALID")
 			}
-			if _, exists := body["TotalCount"]; exists {
-				total, known := totalCount(body, false)
-				if !known || cursor.Total != nil && *cursor.Total != total {
-					totalKnown = false
-				} else {
-					cursor.Total = &total
-				}
-			}
-			if cursor.Total != nil && (cursor.Count+len(rows) > *cursor.Total || nextToken == "" && cursor.Count+len(rows) != *cursor.Total) {
-				totalKnown = false
-			}
+			// DescribeInstances does not define TotalCount for MaxResults/NextToken pagination.
 			if nextToken != "" {
 				if seenTokens[nextToken] {
 					knownEnd = false

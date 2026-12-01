@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"cfw-policy-llm-agent/server/internal/app"
+	"cfw-policy-llm-agent/server/internal/audit"
 	"cfw-policy-llm-agent/server/internal/sensitive"
 	"cfw-policy-llm-agent/server/internal/storage"
 	"github.com/gin-gonic/gin"
@@ -30,11 +31,6 @@ type Health struct {
 	Source string `json:"source"`
 	Status string `json:"status"`
 }
-type CreateJob struct {
-	ConversationID  string `json:"conversation_id" binding:"required"`
-	ClientRequestID string `json:"client_request_id" binding:"required"`
-}
-
 type API struct {
 	intents         *app.IntentService
 	engine          *app.Engine
@@ -93,11 +89,6 @@ func New(engine *app.Engine, token string, options ...Options) (*gin.Engine, err
 	})
 	r.Use(gin.CustomRecoveryWithWriter(io.Discard, func(c *gin.Context, _ any) { fail(c, 500, "INTERNAL_ERROR", "request failed") }), a.protect)
 	r.GET("/api/v1/health", a.health)
-	r.POST("/api/v1/e0/jobs", a.create)
-	r.GET("/api/v1/e0/jobs/:id", a.checkJobKind, a.job)
-	r.GET("/api/v1/e0/jobs/:id/events", a.checkJobKind, a.events)
-	r.GET("/api/v1/e0/jobs/:id/events/stream", a.checkJobKind, a.stream)
-	r.POST("/api/v1/e0/jobs/:id/cancel", a.checkJobKind, a.cancel)
 	a.workspaceRoutes(r)
 	r.NoRoute(a.noRoute)
 	return r, nil
@@ -109,8 +100,7 @@ func (a *API) checkJobKind(c *gin.Context) {
 		storeError(c, err)
 		return
 	}
-	probePath := strings.HasPrefix(c.Request.URL.Path, "/api/v1/e0/")
-	if probePath != (j.Kind == "e0_probe") {
+	if j.Kind == "e0_probe" {
 		fail(c, 404, "NOT_FOUND", "task is unavailable at this route")
 		return
 	}
@@ -169,7 +159,7 @@ func (a *API) protect(c *gin.Context) {
 	if c.Request.Body != nil && c.Request.ContentLength != 0 {
 		maximum := int64(32 << 10)
 		if c.Request.URL.Path == "/api/v1/snapshots/import" {
-			maximum = 5 << 20
+			maximum = audit.MaxInputBytes
 		}
 		body, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, maximum))
 		if err != nil {
@@ -278,7 +268,6 @@ func storeError(c *gin.Context, err error) {
 
 // health godoc
 // @Summary Read local offline service status (no outbound requests)
-// @Tags E0
 // @Produce json
 // @Security AppToken
 // @Success 200 {object} Health
@@ -286,68 +275,13 @@ func storeError(c *gin.Context, err error) {
 // @Router /health [get]
 func (a *API) health(c *gin.Context) { c.JSON(200, Health{"E4", "local-offline", "ok"}) }
 
-// create godoc
-// @Summary Start a synthetic local E0 probe; never a business audit
-// @Tags E0
-// @Accept json
-// @Produce json
-// @Security AppToken
-// @Param request body CreateJob true "Synthetic conversation and idempotency identifiers"
-// @Success 202 {object} storage.Job
-// @Success 200 {object} storage.Job "Same input replay"
-// @Failure 401,403,409,422,429,503 {object} Error
-// @Router /e0/jobs [post]
-func (a *API) create(c *gin.Context) {
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4096)
-	var req CreateJob
-	d := json.NewDecoder(c.Request.Body)
-	d.DisallowUnknownFields()
-	if d.Decode(&req) != nil || !validID(req.ConversationID) || !validID(req.ClientRequestID) {
-		fail(c, 422, "INVALID_REQUEST", "bounded identifiers required; unknown fields rejected")
-		return
-	}
-	var extra any
-	if d.Decode(&extra) != io.EOF {
-		fail(c, 422, "INVALID_REQUEST", "one JSON object required")
-		return
-	}
-	j, replay, err := a.engine.Create(c.Request.Context(), req.ConversationID, req.ClientRequestID)
-	if errors.Is(err, app.ErrStopping) {
-		fail(c, 503, "SERVER_STOPPING", "server is stopping; new execution is closed")
-		return
-	}
-	if err != nil {
-		storeError(c, err)
-		return
-	}
-	status := 202
-	if replay {
-		status = 200
-	}
-	c.JSON(status, j)
-}
-
-func validID(s string) bool {
-	if len(s) == 0 || len(s) > 80 {
-		return false
-	}
-	for _, v := range s {
-		if !((v >= 'a' && v <= 'z') || (v >= 'A' && v <= 'Z') || (v >= '0' && v <= '9') || v == '_' || v == '-') {
-			return false
-		}
-	}
-	return true
-}
-
 // job godoc
 // @Summary Get a persisted task and its view_seq
-// @Tags E0
 // @Produce json
 // @Security AppToken
 // @Param id path string true "Task ID"
 // @Success 200 {object} storage.Job
 // @Failure 401,403,404,503 {object} Error
-// @Router /e0/jobs/{id} [get]
 // @Router /jobs/{id} [get]
 func (a *API) job(c *gin.Context) {
 	j, err := a.engine.Store.Get(c.Request.Context(), c.Param("id"))
@@ -381,7 +315,6 @@ func cursor(c *gin.Context) (int64, int, error) {
 
 // events godoc
 // @Summary Read a consistent persisted event page; no execution side effects
-// @Tags E0
 // @Produce json
 // @Security AppToken
 // @Param id path string true "Task ID"
@@ -389,7 +322,6 @@ func cursor(c *gin.Context) (int64, int, error) {
 // @Param limit query integer false "Page size 1..100" default(100)
 // @Success 200 {object} storage.EventPage
 // @Failure 401,403,404,422,503 {object} Error
-// @Router /e0/jobs/{id}/events [get]
 // @Router /jobs/{id}/events [get]
 func (a *API) events(c *gin.Context) {
 	n, l, err := cursor(c)
@@ -407,13 +339,11 @@ func (a *API) events(c *gin.Context) {
 
 // cancel godoc
 // @Summary Explicitly cancel a task (disconnecting observation does not cancel)
-// @Tags E0
 // @Produce json
 // @Security AppToken
 // @Param id path string true "Task ID"
 // @Success 200 {object} storage.Job
 // @Failure 401,403,404,503 {object} Error
-// @Router /e0/jobs/{id}/cancel [post]
 // @Router /jobs/{id}/cancel [post]
 func (a *API) cancel(c *gin.Context) {
 	j, err := a.engine.Cancel(c.Request.Context(), c.Param("id"))
@@ -427,7 +357,6 @@ func (a *API) cancel(c *gin.Context) {
 // stream godoc
 // @Summary Observe committed task events; reconnect only reads persisted history
 // @Description See events.schema.json and the SSE contract. Lifetime 120s, heartbeat 15s, per-write deadline 10s. No model token streaming.
-// @Tags E0
 // @Produce text/event-stream
 // @Security AppToken
 // @Param id path string true "Task ID"
@@ -436,7 +365,6 @@ func (a *API) cancel(c *gin.Context) {
 // @Header 200 {integer} X-Subscription-Lifetime-Seconds "120"
 // @Success 204 "Terminal job cursor already at event tail"
 // @Failure 401,403,404,422,429,503 {object} Error
-// @Router /e0/jobs/{id}/events/stream [get]
 // @Router /jobs/{id}/events/stream [get]
 func (a *API) stream(c *gin.Context) {
 	n, _, err := cursor(c)

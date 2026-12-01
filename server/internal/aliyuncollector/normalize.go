@@ -198,14 +198,14 @@ func normalizePolicy(scope domain.Scope, gatewayID string, row map[string]json.R
 	if !application {
 		mark(&p, "ApplicationNameList", row["ApplicationNameList"])
 	}
-	if text(row, "ApplicationId") != "" {
-		mark(&p, "ApplicationId", row["ApplicationId"])
+	if raw, present := row["ApplicationId"]; present && string(raw) != `""` && !(application && string(raw) == `"0"`) {
+		mark(&p, "ApplicationId", raw)
 	}
 	if text(row, "RepeatType") != "Permanent" {
 		mark(&p, "RepeatType", row["RepeatType"])
 	}
 	structural := map[string]bool{}
-	for _, key := range []string{"AclUuid", "AclAction", "Proto", "Order", "Release", "NatGatewayId", "Direction", "Source", "SourceType", "SourceGroupType", "SourceGroupCidrs", "Destination", "DestinationType", "DestinationGroupType", "DestinationGroupCidrs", "DestPortType", "DestPort", "DestPortGroup", "DestPortGroupPorts", "ApplicationName", "ApplicationNameList", "ApplicationId", "RepeatType", "Description", "CreateTime", "ModifyTime", "HitTimes", "HitLastTime", "SpreadCnt"} {
+	for _, key := range []string{"AclUuid", "AclAction", "Proto", "Order", "Release", "NatGatewayId", "Direction", "Source", "SourceType", "SourceGroupType", "SourceGroupCidrs", "Destination", "DestinationType", "DestinationGroupType", "DestinationGroupCidrs", "DestPortType", "DestPort", "DestPortGroup", "DestPortGroupPorts", "ApplicationName", "ApplicationNameList", "ApplicationId", "RepeatType", "AclName", "Description", "CreateTime", "ModifyTime", "HitTimes", "HitLastTime", "SpreadCnt"} {
 		structural[key] = true
 	}
 	for key, raw := range row {
@@ -213,7 +213,7 @@ func normalizePolicy(scope domain.Scope, gatewayID string, row map[string]json.R
 			continue
 		}
 		if key == "IpVersion" {
-			if string(raw) != "4" {
+			if string(raw) != "4" && string(raw) != `"4"` {
 				mark(&p, key, raw)
 			}
 			continue
@@ -223,11 +223,18 @@ func normalizePolicy(scope domain.Scope, gatewayID string, row map[string]json.R
 			if bytes.Equal(raw, []byte("0")) || bytes.Equal(raw, []byte(`"0"`)) || bytes.Equal(raw, []byte("null")) {
 				continue
 			}
+			if key == "DomainResolveType" && text(row, "DestinationType") == "net" && string(raw) == `""` {
+				continue
+			}
+		case "DomainUseDns":
+			if text(row, "DestinationType") == "net" && (string(raw) == "false" || string(raw) == `"false"`) {
+				continue
+			}
 		case "RepeatDays":
 			if bytes.Equal(raw, []byte("[]")) {
 				continue
 			}
-		case "RepeatStartTime", "RepeatEndTime", "DnsResult":
+		case "RepeatStartTime", "RepeatEndTime", "DnsResult", "DnsFailedDomain", "ApplicationTemplate", "WebFilterTemplate":
 			if bytes.Equal(raw, []byte(`""`)) {
 				continue
 			}

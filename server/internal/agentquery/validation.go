@@ -1,13 +1,15 @@
 package agentquery
 
 import (
-	"cfw-policy-llm-agent/server/internal/domain"
 	"encoding/json"
 	"regexp"
 	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"cfw-policy-llm-agent/server/internal/domain"
+	"cfw-policy-llm-agent/server/internal/workload"
 )
 
 var ipv4Literal = regexp.MustCompile(`\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?:/[0-9]{1,2})?\b`)
@@ -22,8 +24,8 @@ var cloudIdentity = regexp.MustCompile(`(?i)\b(?:i|sg|eip|vpc|vsw|gw|ngw|nat|eni
 // replayable history. Ordinary evidence-based analysis remains allowed.
 var privateWireMarker = regexp.MustCompile("(?i)<\\s*/?\\s*(?:think|analysis)(?:\\s+[^>]*)?\\s*/?>|\\breasoning_content\\b|[\"'](?:reasoning|tool_calls|tool_call_id)[\"']\\s*:|[\"']role[\"']\\s*:\\s*[\"'](?:tool|function|system|developer)[\"']")
 
-func (s *Service) textSafe(text string, max int, allowInternal bool) bool {
-	if len(text) > max || !utf8.ValidString(text) || privateWireMarker.MatchString(text) {
+func (s *Service) textSafe(text string, allowInternal bool) bool {
+	if !utf8.ValidString(text) || privateWireMarker.MatchString(text) {
 		return false
 	}
 	for raw := range s.forbidden {
@@ -32,9 +34,9 @@ func (s *Service) textSafe(text string, max int, allowInternal bool) bool {
 		}
 	}
 	probe := text
-	aliases := make([]string, 0, len(s.refs))
+	var aliases []string
 	for alias := range s.refs {
-		if allowInternal || s.issued[alias] {
+		if (allowInternal || s.issued[alias]) && strings.Contains(probe, alias) {
 			aliases = append(aliases, alias)
 		}
 	}
@@ -61,7 +63,7 @@ func (s *Service) textSafe(text string, max int, allowInternal bool) bool {
 // ProjectText handles already-authorized, same-scope public history only. The
 // caller still selects scope and blocks configured secrets before projection.
 func (s *Service) ProjectText(text string) (string, error) {
-	if len(text) > 16<<10 || !utf8.ValidString(text) || privateWireMarker.MatchString(text) {
+	if len(text) > workload.MaxConversationMessageBytes || !utf8.ValidString(text) || privateWireMarker.MatchString(text) {
 		return "", ErrProjection
 	}
 	s.mu.Lock()
@@ -79,13 +81,13 @@ func (s *Service) ProjectText(text string) (string, error) {
 	for _, raw := range raws {
 		text = replaceIdentity(text, raw, s.replacements[raw])
 	}
-	if !s.textSafe(text, 16<<10, true) {
+	if len(text) > workload.MaxConversationMessageBytes || !s.textSafe(text, true) {
 		return "", ErrProjection
 	}
 	return text, nil
 }
 func (s *Service) refsValid(refs []string, required bool, asset int) bool {
-	if len(refs) > 32 || required && len(refs) == 0 {
+	if required && len(refs) == 0 {
 		return false
 	}
 	for _, alias := range refs {
@@ -97,11 +99,11 @@ func (s *Service) refsValid(refs []string, required bool, asset int) bool {
 	return true
 }
 func (s *Service) textsValid(texts []string, required bool) bool {
-	if len(texts) > 8 || required && len(texts) == 0 {
+	if required && len(texts) == 0 {
 		return false
 	}
 	for _, text := range texts {
-		if strings.TrimSpace(text) == "" || !s.textSafe(text, 2048, false) {
+		if strings.TrimSpace(text) == "" || !s.textSafe(text, false) {
 			return false
 		}
 	}
@@ -112,37 +114,46 @@ func (s *Service) validAlias(alias, kind string, returned bool) (reference, bool
 	return r, e == nil && (!returned || s.returned[alias])
 }
 func (s *Service) ValidateFinal(text string) (Output, error) {
+	return s.validateFinal(text, false)
+}
+
+// NormalizeModelFinal can omit independent items that fail local validation.
+// Stored output must still pass ValidateFinal without this normalization.
+func (s *Service) NormalizeModelFinal(text string) (Output, error) {
+	return s.validateFinal(text, true)
+}
+
+func (s *Service) validateFinal(text string, omitInvalidItems bool) (Output, error) {
 	var out Output
-	if decode(text, &out, MaxOutputBytes) != nil {
+	if decode(text, &out, workload.MaxAgentResultBytes) != nil || !workload.ValidJSONDocument([]byte(text)) {
 		return Output{}, ErrFinal
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if out.ScopeRef != s.initial.ScopeRef || out.RuleVersion != s.input.Baseline.Version || out.SourceKind != s.input.SourceKind || out.AssessmentBasis != s.basis || strings.TrimSpace(out.Explanation) == "" || !s.textSafe(out.Explanation, 4096, false) || len(out.Roles) > 20 || len(out.Recommendations) > 20 || !s.textsValid(out.Questions, false) {
+	if out.ScopeRef != s.initial.ScopeRef || out.RuleVersion != s.input.Baseline.Version || out.SourceKind != s.input.SourceKind || out.AssessmentBasis != s.basis || strings.TrimSpace(out.Explanation) == "" || len(out.Explanation) > workload.MaxConversationMessageBytes || !s.textSafe(out.Explanation, false) || !s.textsValid(out.Questions, false) {
 		return Output{}, ErrFinal
 	}
+	roles := out.Roles[:0]
 	for _, role := range out.Roles {
-		a, ok := s.validAlias(role.AssetRef, "asset", false)
-		if !ok {
-			return Output{}, ErrFinal
-		}
-		si := -1
-		if role.ServiceRef != "" {
-			sv, exists := s.validAlias(role.ServiceRef, "service", true)
-			if !exists || sv.asset != a.asset {
-				return Output{}, ErrFinal
-			}
-			si = sv.service
-		}
-		if !has([]string{"web", "database", "management", "middleware", "cache", "queue", "background", "unknown"}, role.Role) || !s.roleEvidenceValid(role.SupportingEvidence, true, a.asset, si) || !s.roleEvidenceValid(role.ContradictingEvidence, false, a.asset, si) || !s.textsValid(role.Unknowns, true) || !s.textsValid(role.Questions, true) {
+		if s.validateRole(role) {
+			roles = append(roles, role)
+		} else if !omitInvalidItems {
 			return Output{}, ErrFinal
 		}
 	}
+	recommendations := out.Recommendations[:0]
 	for _, rec := range out.Recommendations {
-		if !s.validateRecommendation(rec) {
+		if s.validateRecommendation(rec) {
+			recommendations = append(recommendations, rec)
+		} else if !omitInvalidItems {
 			return Output{}, ErrFinal
 		}
 	}
+	if len(roles) != len(out.Roles) || len(recommendations) != len(out.Recommendations) {
+		// The explanation may repeat claims from an omitted item.
+		out.Explanation = "部分模型候选或建议未通过校验，已省略。请结合保留的项目、待确认事项和原规则结果审阅。"
+	}
+	out.Roles, out.Recommendations = roles, recommendations
 	if out.Roles == nil {
 		out.Roles = []RoleCandidate{}
 	}
@@ -154,9 +165,28 @@ func (s *Service) ValidateFinal(text string) (Output, error) {
 	}
 	return out, nil
 }
+
+func (s *Service) validateRole(role RoleCandidate) bool {
+	a, ok := s.validAlias(role.AssetRef, "asset", false)
+	if !ok {
+		return false
+	}
+	si := -1
+	if role.ServiceRef != "" {
+		sv, exists := s.validAlias(role.ServiceRef, "service", true)
+		if !exists || sv.asset != a.asset {
+			return false
+		}
+		si = sv.service
+	}
+	return has([]string{"web", "database", "management", "middleware", "cache", "queue", "background", "unknown"}, role.Role) &&
+		s.roleEvidenceValid(role.SupportingEvidence, true, a.asset, si) && s.roleEvidenceValid(role.ContradictingEvidence, false, a.asset, si) &&
+		s.textsValid(role.Unknowns, true) && s.textsValid(role.Questions, true)
+}
+
 func (s *Service) validateRecommendation(rec Recommendation) bool {
 	targetKind := map[string]string{"asset": "asset", "asset_service": "service", "business_intent": "business", "scope": "scope", "protection_scope": "scope", "policy": "policy", "policy_set": "policy_set"}[rec.TargetKind]
-	if targetKind == "" || !has([]string{"known_gap", "applicability_assessment", "unknown_followup"}, rec.BasisKind) || !s.textsValid(rec.Conditions, true) || strings.TrimSpace(rec.Impact) == "" || !s.textSafe(rec.Impact, 2048, false) || strings.TrimSpace(rec.ManualNextStep) == "" || !s.textSafe(rec.ManualNextStep, 2048, false) {
+	if targetKind == "" || !has([]string{"known_gap", "applicability_assessment", "unknown_followup"}, rec.BasisKind) || !s.textsValid(rec.Conditions, true) || strings.TrimSpace(rec.Impact) == "" || !s.textSafe(rec.Impact, false) || strings.TrimSpace(rec.ManualNextStep) == "" || !s.textSafe(rec.ManualNextStep, false) {
 		return false
 	}
 	target, ok := s.validAlias(rec.TargetRef, targetKind, targetKind != "asset" && targetKind != "scope")

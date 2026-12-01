@@ -84,7 +84,7 @@ func ParseSettings(body []byte, lookup func(string) (string, bool)) (Config, err
 	return c, nil
 }
 func build(input fileConfig) (Config, error) {
-	if (input.APIStyle != "chat_completions" && input.APIStyle != "responses") || (input.ProviderProfile != "openai-compatible" && input.ProviderProfile != "minimax") || (input.Enabled && input.Model == "") || len(input.Model) > 128 || strings.TrimSpace(input.Model) != input.Model || hasControl(input.Model) || !envName.MatchString(input.APIKeyEnv) || input.MaxOutputTokens < 1 || input.TimeoutSeconds < 1 || int64(input.TimeoutSeconds) > workload.MaxSeconds {
+	if (input.APIStyle != "chat_completions" && input.APIStyle != "responses") || (input.ProviderProfile != "openai-compatible" && input.ProviderProfile != "minimax") || (input.Enabled && input.Model == "") || len(input.Model) > 128 || strings.TrimSpace(input.Model) != input.Model || hasControl(input.Model) || !envName.MatchString(input.APIKeyEnv) || input.MaxOutputTokens < 0 || input.TimeoutSeconds < 1 || int64(input.TimeoutSeconds) > workload.MaxSeconds {
 		return Config{}, ErrInvalid
 	}
 	endpoint := ""

@@ -6,8 +6,9 @@ import ts from 'typescript'
 import * as Vue from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import * as state from './workspace-state.ts'
+import * as api from './api.ts'
 import * as conversationView from './conversation-view.ts'
-import { formatTime, jobLabel, scopeLabel, verdictLabel } from './workspace.ts'
+import { formatTime, jobLabel, scopeLabel, sourceLabel, verdictLabel } from './workspace.ts'
 import type { ExecutionPlan, ReportRecord, Snapshot } from './workspace-types.ts'
 
 function plan(mode: 'rules_only' | 'rules_and_agent'): ExecutionPlan {
@@ -26,9 +27,9 @@ async function render(preview: ExecutionPlan) {
   assert.deepEqual(template.errors, [])
   const transpile = (source: string) => ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
   const source = { id: 'snapshot-plan', input: { scope: { ref: 'scope-original', boundary: 'internet', direction: 'in' }, collected_at: '2026-10-29T02:00:00Z' } } as Snapshot
-  const workspace = { drafts: new Map(), jobs: Vue.ref([]), reports: Vue.ref([]), snapshots: Vue.ref([source]), listHasMore: Vue.ref({ reports: false }), listsLoading: Vue.ref(false) }
+  const workspace = { drafts: new Map(), jobs: Vue.ref([]), reports: Vue.ref([]), snapshots: Vue.ref([source]), api: { reports: async () => ({ items: [] }) }, listHasMore: Vue.ref({ reports: false }), listsLoading: Vue.ref(false) }
   const stub = { default: Vue.defineComponent({ setup: (_props, context) => () => Vue.h('button', context.attrs, context.slots.default?.()) }) }
-  const modules: Record<string, unknown> = { vue: Vue, 'vue-router': { useRoute: () => ({ params: {}, query: {} }), useRouter: () => ({ push: async () => {} }) }, '../GuidancePanel.vue': { default: Vue.defineComponent({ render: () => Vue.h('div') }) }, '@nuxt/ui/components/Button.vue': stub, '../conversation-view': conversationView, '../workspace-state': state, '../workspace': { useWorkspace: () => workspace, formatTime, scopeLabel, jobLabel, verdictLabel, errorText: String } }
+  const modules: Record<string, unknown> = { vue: Vue, 'vue-router': { useRoute: () => ({ params: {}, query: {} }), useRouter: () => ({ push: async () => {} }) }, '../GuidancePanel.vue': { default: Vue.defineComponent({ render: () => Vue.h('div') }) }, '@nuxt/ui/components/Button.vue': stub, '../conversation-view': conversationView, '../workspace-state': state, '../api': api, '../workspace': { useWorkspace: () => workspace, formatTime, scopeLabel, jobLabel, sourceLabel, verdictLabel, errorText: String } }
   function evaluate(source: string) { const module = { exports: {} as Record<string, unknown> }; new Function('require', 'exports', 'module', transpile(source))((name: string) => { if (!(name in modules)) throw new Error('unexpected report dependency ' + name); return modules[name] }, module.exports, module); return module.exports }
   const component = evaluate(script.content).default as Vue.Component & { setup: (props: unknown, context: unknown) => Record<string, Vue.Ref<unknown>>; render: unknown }
   component.render = evaluate(template.code).render

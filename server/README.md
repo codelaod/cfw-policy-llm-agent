@@ -1,6 +1,6 @@
 # 正式Go服务
 
-Go／Gin／Eino单进程，纯Go SQLite WAL与普通连接池；Vue／Vite构建可由同服务提供。默认可使用人工／导入资料与确定性规则。当前客户主链整改和独立Review修复已通过限定本机复验；完整24旅程／88分支及真实接入仍待验收，阶段证据见[代码记录](../docs/validation/evidence/conversation-implementation-local.md)，剩余项见[实施计划§2.3](../docs/development/implementation-plan.md)。
+Go／Gin／Eino单进程，纯Go SQLite WAL与普通连接池，Vue／Vite构建可由同服务提供。默认可使用人工／导入资料与确定性规则。已在真实北京 ECS、云防火墙互联网分区和 MiniMax 上运行审计与复审。实际范围见[联调记录](../docs/validation/evidence/conversation-implementation-local.md#真实阿里云与模型联调2026-11-29)，剩余项见[实施计划§2.3](../docs/development/implementation-plan.md)。
 
 ## 统一配置与运行
 
@@ -46,7 +46,7 @@ bash scripts/e0.sh server --env-file .env.local
 
 连接提供单账号、有限地域与边界的读取上界。allowed_assets／allowed_nat_gateways仅可选收紧，无需逐台登记；对话提供名称／ID／类型／地域等信息，目录定位，本次计划决定对象。接受有限资料准备计划后，同一audit先核缓存、必要时有界metadata与采集，再一次封存规则／Agent输入。歧义或未穷尽停在澄清；ECS批量分页、SG去重；NAT只在CFW管理目录内精确定位，一个任务绑定一个网关。云写工具不存在，用户人工应用策略。
 
-首轮非fatal失败在身份齐备时保存明确partial输入及已得ACL／SG；fatal、取消或不足只保存安全观察与受控原因。独立collect／pinned历史入口仍保留。
+首轮非fatal失败在身份齐备时保存明确partial输入及已得ACL／SG；fatal、取消或不足只保存安全观察与受控原因。独立 collect 可选同一连接、账号和授权地域内已发现的 ECS，预览固定所选 ID 和地域。目录尚无目标时，可先在对话中定位。采集快照可用于 pinned 审计。
 
 ### 执行保护与调用记录
 
@@ -74,4 +74,4 @@ GORM＋libtnb/sqlite／modernc、无CGO；普通共享池最多8连接／空闲4
 
 固定模型对照及三组执行／独立评分入口见[evaluation](internal/evaluation/README.md)；只消费调用者已接受并claim的普通任务，不新增公开产品接口、不创造grant、不自动运行正式评价。
 
-私配、原始资料、私库、备份和未脱敏报告放忽略路径。当前签名SDK／loopback／人工Eino模型及浏览器证据不是真实账号或真实模型质量；真实身份／权限／字段、MiniMax连续兼容、正式三组评价、2CPU／4GiB性能与至少一次真实人工整改复审仍须各自取证。
+私配、原始资料、私库、备份和未脱敏报告放忽略路径。正式三组评价、完整客户旅程、涉及 NAT 的真实策略，以及 2 CPU／4 GiB 性能仍需独立证据。

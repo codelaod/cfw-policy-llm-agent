@@ -266,6 +266,38 @@ func TestPreparedAuditAcceptanceFreezesKnownHeadsAndUnknownWatermarks(t *testing
 	}
 }
 
+func TestPreparedAndPinnedAuditsUseSameConfirmedCloudBusinessVersions(t *testing.T) {
+	s, p, in, content := preparationCase(t, "internet-in", true)
+	ctx := context.Background()
+	prior, err := s.SaveSnapshot(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	draft := mustDraft(t, s, prior, in.Assets[0].ID)
+	confirmed := mustConfirm(t, s, draft, mustPreview(t, s, draft.ID), "confirm-for-recheck", "roles", "access")
+	if len(confirmed.Heads) != 1 || confirmed.Heads[0].ProfileVersionID == "" || confirmed.Heads[0].IntentVersionID == "" {
+		t.Fatal("both business versions are needed for the comparison")
+	}
+
+	_, job, content := acceptPreparation(t, s, p, content)
+	in.SnapshotVersion = "refreshed-cloud-fixture-v2"
+	collected, err := s.SavePreparedCloudSnapshot(ctx, job.ID, content, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prepared, err := s.BindPreparedAuditInput(ctx, job.ID, collected.Content.SnapshotID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinned, heads, err := s.FreezeSelection(ctx, prior.ID, in.Selection)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(heads, prepared.Heads) || pinned.ProfileVersion != prepared.Input.ProfileVersion || pinned.IntentVersion != prepared.Input.IntentVersion {
+		t.Fatal("the same confirmed heads received different business versions", heads, prepared.Heads)
+	}
+}
+
 func TestConnectionGrantVersionAndDirectionRemainImmutable(t *testing.T) {
 	s, p, in, _ := preparationCase(t, "internet-in", false)
 	ctx := context.Background()

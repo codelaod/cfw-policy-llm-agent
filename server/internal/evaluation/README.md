@@ -14,7 +14,7 @@
 
 ## 三组共同与不同之处
 
-三组通过原 Store 的 `SealInput`、`SaveJobAudit` 和报告终结保存同一共同规则结果。模型两组共用原九工具 QueryService、最小字段投影、最终业务校验和实际受 Manager 管控的模型协议适配器。采样包装器不覆盖私有模型名、512 等更严输出 token 配置，也不产生独立调用权限。
+三组通过原 Store 的 `SealInput`、`SaveJobAudit` 和报告终结保存同一共同规则结果。模型两组共用原九工具 QueryService、最小字段投影、最终业务校验和实际受 Manager 管控的模型协议适配器。采样包装器沿用已配置的模型和可选输出 token 上限。两组使用原任务的调用权限。
 
 固定模型组先按冻结步骤读取已经可用的引用，再做一次最终模型请求；预取记为工具步数，来源为 `predefined_pipeline`。它不伪造 assistant/tool 消息，不让模型追加查询，也不按案例标签选择步骤。Agent 组运行原 Eino 有界 Runner，来源为 `model`。两组记录真实 call ID、被实际服务接受的输入引用、前序工具依赖、证据和截断；追踪不会额外调用 BeginTurn 或提前授予引用。
 
@@ -40,4 +40,4 @@
 
 本目录测试使用实际 audit、九工具服务、Eino、modelprotocol、Manager 和纯 Go SQLite；网络仅访问 httptest 的 loopback 人工协议服务。覆盖三组共享输入／规则／范围、固定预取与模型自选依赖路径、任务总时限／轮数、回复长度保留、失败／取消／截止、未知用量、Journal 失效／已有产物恢复／HTTP 后 Agent 保存前中断／重启不重发、关闭模型仍可重放、标签隔离和 formal 全案例覆盖边界。恢复时的未知字段进入统计，独立反例保留在相应 `independent_*_test.go`。
 
-这些 fixture 的模型回答和 scorer 单测标签是人工测试材料，尤其单测中的故意相反标签不能当成评价真值。20～30 个独立正式案例、冻结人工标签及真实复核、正式三组运行、真实模型质量和费用／整改复审结果仍未执行。
+这些 fixture 的模型回答和 scorer 单测标签是人工测试材料，尤其单测中的故意相反标签不能当成评价真值。真实整改复审和 59／60 次开发运行见[全量回归与真实环境复验](../../../docs/validation/evidence/conversation-implementation-local.md#全量回归与真实环境复验2026-11-29)。正式分组评价仍需要独立人工标签复核、冻结正式案例与模型结果评分。

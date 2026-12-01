@@ -22,7 +22,7 @@ export function usageView(value?: Partial<AttemptUsage> | null) {
 
 export function modelCapability(value: Capabilities) {
   const ready = value.model_available === true || value.model_available === undefined && (value.models ?? []).some(model => model.available === true)
-  const label = ready ? '模型已就绪' : value.model_available === false ? value.model_configured === false ? '模型未配置' : '模型当前未就绪' : value.model_configured === true ? '模型已配置，可用状态未知' : value.model_configured === false ? '模型未配置' : '模型状态未知'
+  const label = ready ? '模型已配置' : value.model_available === false ? value.model_configured === false ? '模型未配置' : '模型当前未就绪' : value.model_configured === true ? '模型已配置，可用状态未知' : value.model_configured === false ? '模型未配置' : '模型状态未知'
   return { ready, label, mode: typeof value.model_mode === 'string' && value.model_mode ? value.model_mode : '未知' }
 }
 

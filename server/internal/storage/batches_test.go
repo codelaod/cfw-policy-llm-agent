@@ -234,7 +234,7 @@ func TestBatchPinnedFreezesBusinessAndDoesNotReadLaterGoal(t *testing.T) {
 		t.Fatal("child changed accepted message position")
 	}
 }
-func TestBatchRequiresKnownAgentRoundsAndSharesParentDeadline(t *testing.T) {
+func TestBatchContinuesWithoutModelWhenSharedRoundsUnavailable(t *testing.T) {
 	for _, kind := range []string{"logical", "missing stage", "invalid stage time"} {
 		t.Run(kind, func(t *testing.T) {
 			s, _, parent, _ := batchCase(t, true)
@@ -259,29 +259,31 @@ func TestBatchRequiresKnownAgentRoundsAndSharesParentDeadline(t *testing.T) {
 				}
 			}
 			next, found, e := s.StartNextBatchSegment(ctx, parent.ID)
-			if e != nil || found != (kind != "logical") {
-				t.Fatal("only unknown Agent rounds should block the next segment", found, e)
+			if e != nil || !found {
+				t.Fatal("usage uncertainty blocked the remaining rule checks", found, e)
 			}
 			value, e := s.GetBatchRequest(ctx, parent.ID)
 			if e != nil || !value.Usage.UsageUnknown {
 				t.Fatal("unknown usage not retained", value, e)
 			}
-			if kind == "logical" {
-				if value.ErrorCode != "BATCH_USAGE_UNKNOWN" || len(value.Unprocessed) == 0 {
-					t.Fatal("unknown Agent rounds must stop remaining segments", value)
+			wantCode := BatchModelUsageUnknown
+			if kind != "logical" {
+				if next.Workload.Limits.MaxRounds != parent.Workload.Limits.MaxRounds-1 {
+					t.Fatal("segment refilled shared Agent rounds", next)
 				}
-				return
+				finishBatchAudit(t, s, next, next.Workload.Limits.MaxRounds, 0, false)
+				next, found, e = s.StartNextBatchSegment(ctx, parent.ID)
+				if e != nil || !found {
+					t.Fatal("Agent rounds blocked the remaining rule checks", found, e)
+				}
+				wantCode = BatchModelRoundsExhausted
 			}
-			if next.ExecutionDeadline != child.ExecutionDeadline || next.Workload.Limits.ExecutionSeconds != parent.Workload.Limits.ExecutionSeconds || next.Workload.Limits.MaxRounds != parent.Workload.Limits.MaxRounds-1 {
-				t.Fatal("segment changed the shared deadline or refilled Agent rounds", next)
+			if next.ExecutionDeadline != child.ExecutionDeadline || next.Workload.Limits.ExecutionSeconds != parent.Workload.Limits.ExecutionSeconds {
+				t.Fatal("segment changed the shared deadline", next)
 			}
-			finishBatchAudit(t, s, next, next.Workload.Limits.MaxRounds, 0, false)
-			if _, found, e = s.StartNextBatchSegment(ctx, parent.ID); found || e != nil {
-				t.Fatal("new segment started after the shared Agent rounds were exhausted", found, e)
-			}
-			value, e = s.GetBatchRequest(ctx, parent.ID)
-			if e != nil || value.ErrorCode != "BATCH_LIMIT_EXHAUSTED" || len(value.Unprocessed) != 1 {
-				t.Fatal("round exhaustion failed to preserve the unprocessed segment", value, e)
+			plan, e := s.GetPlan(ctx, next.PlanID)
+			if e != nil || plan.Mode != "rules_and_agent" || plan.EffectCeiling.AllowModelRequests || plan.ModelSkipCode != wantCode {
+				t.Fatal("segment retained model authority or lost its skip reason", plan.Mode, plan.EffectCeiling, plan.ModelSkipCode, e)
 			}
 		})
 	}

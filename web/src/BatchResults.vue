@@ -20,6 +20,11 @@ async function open(segment: BatchSegment, destination: BatchDestination, assetI
  catch (cause) { if (version === generation) error.value = errorText(cause) }
  finally { if (version === generation) busy.value = '' }
 }
+const batchCodes: Record<string, string> = {
+ BATCH_LIMIT_EXHAUSTED: '任务的 Agent 轮数已用完',
+ BATCH_USAGE_UNKNOWN: '任务已用的 Agent 轮数无法确认',
+}
+const batchCode = (code: string) => batchCodes[code] ?? code
 const elapsed = (value: number) => `${(value / 1000).toLocaleString('zh-CN',{maximumFractionDigits:3})} 秒`
 </script>
 
@@ -30,11 +35,11 @@ const elapsed = (value: number) => `${(value / 1000).toLocaleString('zh-CN',{max
   <p class="field-hint">{{ scopeLabel(current.scope.boundary,current.scope.direction) }} · 来源 {{ current.source_ref }} · {{ formatTime(current.accepted_at) }} 接受。当前目标或归属变化不会改写本次集合。</p>
   <div class="batch-summary" aria-label="完整集合覆盖情况"><span><strong>{{ current.covered.length }}</strong> 已有审计证据</span><span><strong>{{ current.failed.length }}</strong> 执行未取得证据</span><span><strong>{{ current.unprocessed.length }}</strong> 尚未取得证据</span></div>
   <p class="notice">已有审计证据只表示该段保存了审计输入与结果，不等于规则通过、模型完整完成或真实可达性已验证。尚未取得证据包括等待、执行中及未处理对象。</p>
-  <p v-if="current.error_code" class="notice notice-warning">分批任务状态：{{ current.error_code }}。保留已取得的段结果与尚未处理集合。</p>
+  <p v-if="current.error_code" class="notice notice-warning">分批任务状态：{{ batchCode(current.error_code) }}。保留已取得的段结果与尚未处理集合。</p>
   <details class="batch-accepted"><summary>核对本次完整的 {{ current.spec.resources.length }} 个对象</summary><ol><li v-for="resource in current.spec.resources" :key="`${resource.asset_id}-${resource.region}-${resource.resource_id}`">{{ batchResourceLabel(resource) }}</li></ol></details>
   <article v-for="segment in current.segments" :key="segment.ordinal" class="batch-segment" :data-batch-ordinal="segment.ordinal">
    <header><h3>第 {{ segment.ordinal }} 段 · {{ segment.resources.length }} 个对象</h3><span class="tag tag-neutral">{{ batchStatusLabel(segment.status) }}</span></header>
-   <p class="batch-evidence">{{ batchEvidenceLabel(segment) }}</p><p v-if="segment.error_code" class="field-hint">{{ segment.error_code }}</p>
+   <p class="batch-evidence">{{ batchEvidenceLabel(segment) }}</p><p v-if="segment.error_code" class="field-hint">{{ batchCode(segment.error_code) }}</p>
    <p v-if="segment.started_at || segment.finished_at" class="field-hint">开始 {{ formatTime(segment.started_at) }}；结束 {{ formatTime(segment.finished_at) }}</p>
    <template v-if="segment.input_manifest"><p class="batch-manifest">{{ sourceLabel(segment.input_manifest.source_kind) }}；资料时点 {{ formatTime(segment.input_manifest.collected_at) }}；评估时点 {{ formatTime(segment.input_manifest.evaluation_at) }}</p><details><summary>本段固定输入版本</summary><dl><dt>快照／业务资料</dt><dd>{{ segment.input_manifest.snapshot_version }} / {{ segment.input_manifest.profile_version }} / {{ segment.input_manifest.intent_version }}</dd><dt>基线／归一化／规则内核</dt><dd>{{ segment.input_manifest.baseline_version }} / {{ segment.input_manifest.normalizer_version }} / {{ segment.input_manifest.kernel_version }}</dd><dt>审计／报告引用</dt><dd>{{ segment.audit_ref || '尚未保存' }} / {{ segment.report_ref || '尚未保存' }}</dd></dl></details></template>
    <p v-else class="field-hint">本段尚无封存审计清单，不能借用其他段的来源时点。</p>

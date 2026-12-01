@@ -2,7 +2,7 @@
 
 以云防火墙策略审计为业务主线，以受限大模型Agent完成工具选择、证据补查、解释与条件推荐；结果由人审阅并在云端手动整改。
 
-**当前进度：需求v0.6／B2与整体设计v0.6已通过；E3受限Agent已通过限定离线验证；E4当前切片已通过限定离线适配验证。** 正式Eino单任务Runner、九个固定资料工具、有限会话上下文、校验结果与共享物理HTTP账本已接业务服务／Web；原规则结果独立保留。当前E4切片与待验项见[E4适配记录](docs/validation/evidence/e4-adapters-local.md)，E3历史结果见[E3记录](docs/validation/evidence/e3-local.md)，前序见[E0](docs/validation/evidence/e0-local.md)／[E1](docs/validation/evidence/e1-local.md)／[E2](docs/validation/evidence/e2-local.md)。真实云、上游MiniMax连续兼容、正式评价与真实人工整改仍未验收。
+**当前进度：需求v0.6／B2与整体设计v0.6已通过。** 2026-11-29在真实北京 ECS、关联安全组和云防火墙上完成互联网入向、有限出向采集、规则、MiniMax 多轮 Agent 和报告。独立采集也能直接选择已发现的 ECS。两方向均取得实际整改后的规则证据。正式业务入口已移除旧 E0 Mock。随后通过真实分页、扩展策略条件、临时 STS 及三轮完整回归，并对照 24 个旅程的 88 个分支补测。待补真实 NAT、标准 Linux 性能与正式评价。开发评价有 59／60 个终态，剩余一项 Agent 运行待补。12 月 1 日完成用户手册复验，真实模型浏览器复测三轮中一轮完整。详见[全量回归](docs/validation/evidence/conversation-implementation-local.md#全量回归与真实环境复验2026-11-29)及[分支证据](docs/validation/evidence/conversation-implementation-local.md#正式旅程分支核对2026-11-29)。历史限定离线结果见[E0](docs/validation/evidence/e0-local.md)／[E1](docs/validation/evidence/e1-local.md)／[E2](docs/validation/evidence/e2-local.md)／[E3](docs/validation/evidence/e3-local.md)／[E4](docs/validation/evidence/e4-adapters-local.md)。
 
 **2026-10-30产品主链代码整改及独立整体Review修复已形成限定本机结果。** 已接正式无快照对话、资源目录／消歧、同一审计任务资料准备与晚封存、合格复用、结构化元数据／SG、共享执行政策及本地引导；业务草稿／表单分项确认、可信归属、完整有限集串行分批与固定模型评价执行器已有正式代码及限定回归；完整旅程和真实验收仍待完成。限定结果见[代码阶段证据](docs/validation/evidence/conversation-implementation-local.md)，剩余项见[实施计划§2.3](docs/development/implementation-plan.md)与[差异台账](docs/development/implementation-gap.md)。[PRD](docs/requirements/product.md)和[24旅程／88分支目录](docs/requirements/customer-journeys.json)仍是目标；历史原型／局部测试不扩大为完整验收。
 
@@ -13,6 +13,8 @@
 2026-11-18精简任务执行保护。应用／会话累计额度和增额命令已删除，四类任务共用总超时、排队时间和Agent轮数，实际请求与用量继续记录。Go全量、Web 192项、前后端构建及Swagger对账通过。详见[本机证据](docs/validation/evidence/conversation-implementation-local.md#任务执行保护精简2026-11-18)。
 
 ## 文档入口
+
+从浏览器开始审计、审阅报告或复审，请看 **[用户手册](docs/usage/user-guide.md)**。
 
 完整分类与阅读顺序见 **[项目文档导航](docs/README.md)**。
 
@@ -37,9 +39,9 @@
 
 ## 现有可运行内容
 
-- [正式后端](server/README.md)／[五视图Web工作区](web/README.md)：显式只读采集／身份检查、固定快照、会话／确认／计划、三任务槽位、有界Agent、持久事件／用量和报告复审；E0诊断页独立保留。
-- [E1离线业务链](docs/validation/evidence/e1-local.md)：实际规则→保存发现／证据→审阅→公开JSON／Markdown→复审比较；三份[公开人工输入](testdata/public/README.md)。
-- [实际API规范](docs/api/README.md)：固定Swag生成Swagger JSON／YAML，覆盖当前已注册业务接口与E0隔离诊断接口，另附八类事件schema。
+- [正式后端](server/README.md)／[Web 工作区](web/README.md)：显式只读采集／身份检查、固定快照、会话／确认／计划、三任务槽位、有界Agent、持久事件／用量和报告复审。E0 调度与事件探针在测试中使用。
+- [E1离线业务链](docs/validation/evidence/e1-local.md)：实际规则→保存发现／证据→审阅→公开JSON／Markdown→复审比较；三种边界和复审练习的[公开人工输入](testdata/public/README.md)。
+- [实际API规范](docs/api/README.md)：固定Swag生成Swagger JSON／YAML，覆盖当前已注册业务接口，另附八类事件schema。
 - [Go＋Eino独立实验](experiments/eino-offline/README.md)：模拟模式和人工loopback协议回归；真实模型配置与调用统一走正式业务服务。
 - [离线交互原型](docs/prototypes/audit-workflow/README.md)：原生HTML／CSS／JS、人工数据、内存事件模拟，不是正式组件工程。
 

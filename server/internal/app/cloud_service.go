@@ -56,12 +56,11 @@ type CollectionOptions struct {
 	Scopes           []CollectionScope `json:"scopes"`
 }
 
-// Options is a local configuration view. It does not check an identity, refresh
-// credentials, enumerate products, or imply that a previous identity is current.
-func (s *CloudService) Options() CollectionOptions {
+// Options uses configured selections and previously observed local resource IDs.
+func (s *CloudService) Options(ctx context.Context) (CollectionOptions, error) {
 	out := CollectionOptions{Scopes: []CollectionScope{}}
 	if s == nil {
-		return out
+		return out, nil
 	}
 	out.SourceRef, out.Configured, out.Available = s.SourceRef, s.Configured, s.Ready
 	refs := make([]string, 0, len(s.Scopes))
@@ -69,29 +68,75 @@ func (s *CloudService) Options() CollectionOptions {
 		refs = append(refs, ref)
 	}
 	sort.Strings(refs)
+	var catalogue map[string]string
 	for _, ref := range refs {
 		cfg := s.Scopes[ref]
 		item := CollectionScope{Scope: cfg.Scope, Assets: []CollectionAsset{}}
-		ids := make([]string, 0, len(cfg.AssetRegions))
-		for id := range cfg.AssetRegions {
+		regions := cfg.AssetRegions
+		if s.usesCollectionCatalogue(cfg) {
+			if catalogue == nil {
+				var err error
+				catalogue, err = s.collectionAssetRegions(ctx)
+				if err != nil {
+					return CollectionOptions{}, err
+				}
+			}
+			regions = catalogue
+		}
+		ids := make([]string, 0, len(regions))
+		for id := range regions {
 			ids = append(ids, id)
 		}
 		sort.Strings(ids)
 		for _, id := range ids {
-			item.Assets = append(item.Assets, CollectionAsset{ID: id, Region: cfg.AssetRegions[id]})
+			item.Assets = append(item.Assets, CollectionAsset{ID: id, Region: regions[id]})
 		}
 		out.Scopes = append(out.Scopes, item)
 	}
-	return out
+	return out, nil
 }
 
-func (s *CloudService) selected(scopeRef string, selection PlanSelection, maximum int, identityOnly ...bool) (aliyuncollector.Config, domain.Selection, error) {
+func (s *CloudService) usesCollectionCatalogue(cfg aliyuncollector.Config) bool {
+	return cfg.Scope.Boundary == "internet" && len(cfg.AssetRegions) == 0 && s.ResolveScope != nil
+}
+
+func (s *CloudService) collectionAssetRegions(ctx context.Context) (map[string]string, error) {
+	regions := map[string]string{}
+	ambiguous := map[string]bool{}
+	filter := storage.ResourceFilter{SourceRef: s.SourceRef, AccountRef: s.Grant.AccountRef, ResourceType: "ecs", Regions: s.Grant.Regions}
+	if filter.AccountRef == "" || len(filter.Regions) == 0 {
+		return regions, nil
+	}
+	for cursor := ""; ; {
+		page, err := s.Store.SearchResources(ctx, filter, cursor, 100)
+		if err != nil {
+			return nil, err
+		}
+		for _, asset := range page.Items {
+			if asset.Provider != "aliyun" || asset.Source != "live_readonly" || asset.ResourceID == "" || ambiguous[asset.ResourceID] {
+				continue
+			}
+			if prior := regions[asset.ResourceID]; prior != "" && prior != asset.Region {
+				delete(regions, asset.ResourceID)
+				ambiguous[asset.ResourceID] = true
+				continue
+			}
+			regions[asset.ResourceID] = asset.Region
+		}
+		if !page.HasMore {
+			return regions, nil
+		}
+		cursor = page.NextCursor
+	}
+}
+
+func (s *CloudService) selected(scopeRef string, selection PlanSelection, maximum int, identityOnly bool, catalogue map[string]string) (aliyuncollector.Config, domain.Selection, error) {
 	cfg, ok := s.Scopes[scopeRef]
 	if !ok || cfg.Scope.Ref != scopeRef {
 		return cfg, domain.Selection{}, ErrScopeDenied
 	}
 	selected := domain.Selection{Kind: selection.Kind, AssetIDs: append([]string(nil), selection.AssetIDs...)}
-	if len(identityOnly) > 0 && identityOnly[0] && (selection.Kind == "" || selection.Kind == "identity_only") && len(selection.AssetIDs) == 0 && selection.GatewayRef == "" {
+	if identityOnly && (selection.Kind == "" || selection.Kind == "identity_only") && len(selection.AssetIDs) == 0 && selection.GatewayRef == "" {
 		return cfg, selected, nil
 	}
 	if selection.Kind == "gateway_policy" {
@@ -102,12 +147,29 @@ func (s *CloudService) selected(scopeRef string, selection PlanSelection, maximu
 		if len(selection.AssetIDs) == 0 || len(selection.AssetIDs) > maximum || selection.GatewayRef != "" {
 			return cfg, selected, ErrScopeDenied
 		}
+		regions := cfg.AssetRegions
+		fromCatalogue := !identityOnly && s.usesCollectionCatalogue(cfg)
+		if fromCatalogue {
+			regions = catalogue
+		}
 		seen := map[string]bool{}
+		resources := make([]domain.Resource, 0, len(selection.AssetIDs))
 		for _, id := range selection.AssetIDs {
-			if seen[id] || cfg.AssetRegions[id] == "" {
+			if seen[id] || regions[id] == "" {
 				return cfg, selected, ErrScopeDenied
 			}
 			seen[id] = true
+			resources = append(resources, domain.Resource{ResourceType: "ecs", ResourceID: id, Region: regions[id]})
+		}
+		if fromCatalogue {
+			bound, fixed, err := s.preparationConfig(cfg.Scope.Boundary, cfg.Scope.Direction, resources)
+			if err != nil {
+				return cfg, selected, err
+			}
+			if bound.Scope != cfg.Scope {
+				return cfg, selected, ErrScopeDenied
+			}
+			return bound, fixed, nil
 		}
 	} else {
 		return cfg, selected, storage.ErrInputInvalid
@@ -145,7 +207,14 @@ func (s *PlanService) previewCloud(ctx context.Context, req PlanRequest) (PlanPr
 	if req.Kind == "connection_check" {
 		selectionMaximum = len(req.Selection.AssetIDs)
 	}
-	cfg, selection, err := cloud.selected(req.PolicyScopeRef, req.Selection, selectionMaximum, req.Kind == "connection_check")
+	var catalogue map[string]string
+	if req.Kind == "collect" && req.Selection.Kind == "assets" && cloud.usesCollectionCatalogue(cloud.Scopes[req.PolicyScopeRef]) {
+		catalogue, err = cloud.collectionAssetRegions(ctx)
+		if err != nil {
+			return PlanPreview{}, err
+		}
+	}
+	cfg, selection, err := cloud.selected(req.PolicyScopeRef, req.Selection, selectionMaximum, req.Kind == "connection_check", catalogue)
 	if err != nil {
 		return PlanPreview{}, err
 	}
@@ -154,6 +223,11 @@ func (s *PlanService) previewCloud(ctx context.Context, req PlanRequest) (PlanPr
 		return PlanPreview{}, storage.ErrInputInvalid
 	}
 	prepared := domain.Input{Scope: cfg.Scope, Selection: selection, Baseline: audit.ProjectBaseline()}
+	if catalogue != nil {
+		for _, id := range selection.AssetIDs {
+			prepared.Assets = append(prepared.Assets, domain.Asset{ID: id, ScopeRef: cfg.Scope.Ref, ProviderResourceID: id, ResourceType: "ecs", Region: cfg.AssetRegions[id]})
+		}
+	}
 	p, err := s.Store.SavePlan(ctx, storage.ExecutionPlan{Workload: resolved, Kind: req.Kind, ConversationID: conversation.ID, DataSourceID: cloud.SourceRef, PolicyScopeRef: cfg.Scope.Ref, Mode: "rules_only", ConversationRevision: conversation.Revision, Request: body, EffectCeiling: storage.EffectCeiling{AllowCloudReads: true}, PreparedInput: prepared, ConfigRevision: s.ConfigRevision})
 	warnings := []string{"仅对显式配置的账号与所选对象执行只读请求，云端策略仍由人工修改。", "配置目录尚未核验身份或产品权限；本次任务才执行身份核对。"}
 	if req.Kind == "connection_check" {
@@ -195,7 +269,11 @@ func (s *CloudService) Run(ctx context.Context, job storage.Job) error {
 	if p.Kind == "connection_check" {
 		selectionMaximum = len(request.Selection.AssetIDs)
 	}
-	cfg, selection, err := s.selected(p.PolicyScopeRef, request.Selection, selectionMaximum, p.Kind == "connection_check")
+	frozenRegions := map[string]string{}
+	for _, asset := range p.PreparedInput.Assets {
+		frozenRegions[asset.ProviderResourceID] = asset.Region
+	}
+	cfg, selection, err := s.selected(p.PolicyScopeRef, request.Selection, selectionMaximum, p.Kind == "connection_check", frozenRegions)
 	if err != nil || !reflect.DeepEqual(cfg.Scope, p.PreparedInput.Scope) || !reflect.DeepEqual(selection, p.PreparedInput.Selection) {
 		return workflowFailure(ctx, "CLOUD_PLAN_INVALID", false)
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -94,7 +95,7 @@ func TestTwoRoundsCompareConfigurationButIgnoreHitStatistics(t *testing.T) {
 	}
 }
 func TestMissingArrayAndTotalAreNotSuccessfulEmptyPolicySet(t *testing.T) {
-	for _, body := range []string{`{"TotalCount":"0"}`, `{"TotalCount":"0","Policys":null}`, `{"Policys":[]}`, `{"TotalCount":"bad","Policys":[]}`, `{"TotalCount":0,"Policys":[]}`} {
+	for _, body := range []string{`{"TotalCount":"0"}`, `{"TotalCount":"0","Policys":null}`, `{"Policys":[]}`, `{"TotalCount":"bad","Policys":[]}`, `{"TotalCount":0.5,"Policys":[]}`} {
 		t.Run(body, func(t *testing.T) {
 			r := &fixtureReader{read: func(op string, q map[string]string) (json.RawMessage, error) {
 				if op == "DescribeNatFirewallControlPolicy" {
@@ -247,22 +248,33 @@ func TestSecondReadBudgetAndCancellationDoNotRestartCollection(t *testing.T) {
 }
 func TestPolicyLimitPreservesPartialAndNoTrustedPath(t *testing.T) {
 	cfg := natConfig()
+	cfg.PageSize = 2
 	cfg.Workload = workload.Resolved{ProfileRef: workload.DefaultProfileRef, Limits: workload.Default("collect")}
-	cfg.Workload.Limits.MaxPolicies = 1
+	cfg.Workload.Limits.MaxPolicies = 4
+	policyPages := 0
 	r := &fixtureReader{read: func(op string, q map[string]string) (json.RawMessage, error) {
-		b, e := natFixture(op, q)
-		if op == "DescribeNatFirewallControlPolicy" {
-			var o map[string]any
-			_ = json.Unmarshal(b, &o)
-			o["TotalCount"] = "2"
-			return json.Marshal(o)
+		if op != "DescribeNatFirewallControlPolicy" {
+			return natFixture(op, q)
 		}
-		return b, e
+		policyPages++
+		page, err := strconv.Atoi(q["CurrentPage"])
+		if err != nil || page < 1 || page > 2 {
+			t.Fatalf("unexpected policy page %q", q["CurrentPage"])
+		}
+		rows := make([]map[string]json.RawMessage, 0, cfg.PageSize)
+		for i := 0; i < cfg.PageSize; i++ {
+			row := natPolicy(t)
+			index := (page-1)*cfg.PageSize + i + 1
+			row["AclUuid"] = rawValue("acl-" + strconv.Itoa(index))
+			row["Order"] = rawValue(index)
+			rows = append(rows, row)
+		}
+		return json.Marshal(map[string]any{"TotalCount": "6", "Policys": rows})
 	}}
 	c, _ := New(r, cfg)
 	out, e := c.Collect(context.Background(), domain.Selection{Kind: "gateway_policy"})
-	if e != nil || out.Input.Completeness.EnumerationComplete || len(out.Input.Policies) != 1 {
-		t.Fatalf("limit invented full set:%v %+v", e, out.Input)
+	if e != nil || out.Input.Completeness.EnumerationComplete || len(out.Input.Policies) != 4 || policyPages != 4 {
+		t.Fatalf("expected two policy pages per round, four preserved rows and incomplete coverage: %v, pages %d, rows %d, %+v", e, policyPages, len(out.Input.Policies), out.Input.Completeness)
 	}
 	if e = audit.Validate(out.Input); e != nil {
 		t.Fatal(e)

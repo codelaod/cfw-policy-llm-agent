@@ -285,22 +285,31 @@ func freezeInput(tx *gorm.DB, snapshotID string) (in domain.Input, heads []Asset
 			intents = append(intents, asset.ID+"/"+head.IntentVersionID)
 		}
 	}
-	if len(profiles) > 0 {
-		sort.Strings(profiles)
-		in.ProfileVersion = "profile-set_" + requestDigest(struct {
-			Base     string
-			Versions []string
-		}{in.ProfileVersion, profiles})[:32]
-	}
-	if len(intents) > 0 {
-		sort.Strings(intents)
-		in.IntentVersion = "intent-set_" + requestDigest(struct {
-			Base     string
-			Versions []string
-		}{in.IntentVersion, intents})[:32]
-	}
+	in.ProfileVersion = businessSetVersion(in.SourceKind, "profile", in.ProfileVersion, profiles)
+	in.IntentVersion = businessSetVersion(in.SourceKind, "intent", in.IntentVersion, intents)
 	return
 }
+
+// A cloud capture supplies configuration, while only confirmed local heads
+// supply business versions. Pinned and prepared audits use the same identities.
+func businessSetVersion(sourceKind, kind, base string, versions []string) string {
+	if sourceKind == "live_readonly" {
+		if len(versions) == 0 {
+			return "unknown"
+		}
+		sort.Strings(versions)
+		return kind + "-set_" + requestDigest(versions)[:32]
+	}
+	if len(versions) == 0 {
+		return base
+	}
+	sort.Strings(versions)
+	return kind + "-set_" + requestDigest(struct {
+		Base     string
+		Versions []string
+	}{base, versions})[:32]
+}
+
 func (s *Store) FreezeInput(ctx context.Context, snapshotID string) (in domain.Input, heads []AssetHeadVersion, err error) {
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error { var e error; in, heads, e = freezeInput(tx, snapshotID); return e })
 	return

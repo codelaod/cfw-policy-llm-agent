@@ -195,7 +195,7 @@ test('business observation restores findings and a partial terminal through the 
     paths.push(input)
     return input.includes('/stream') ? stream(formal.map(frame).join('')) : Response.json({ ...job, status: 'partial' })
   })
-  const observer = new EventObserver(new ApiClient(() => 'public-test-token', '/jobs'), jobId, 0, {
+  const observer = new EventObserver(new ApiClient(() => 'public-test-token'), jobId, 0, {
     event: event => received.push(event), job: () => {}, state: state => states.push(state), error: () => {},
   })
   await observer.start('sse')
@@ -206,11 +206,11 @@ test('business observation restores findings and a partial terminal through the 
 
 test('formal tool events require a real bounded call identity and tool name', () => {
   const event = { schema_version: 1, job_id: 'job-one', seq: 1, type: 'tool_started', occurred_at: '2026-10-28T00:00:00Z', payload: { call_id: '', tool_name: 'get_asset_context' } }
-  assert.throws(() => decodeEvent(event, 'job-one', true), ProtocolError)
+  assert.throws(() => decodeEvent(event, 'job-one'), ProtocolError)
   event.payload.call_id = 'actual-call-one'; event.payload.tool_name = ''
-  assert.throws(() => decodeEvent(event, 'job-one', true), ProtocolError)
+  assert.throws(() => decodeEvent(event, 'job-one'), ProtocolError)
   const persisted = { ...event, payload: { call_id: 'actual-call-one', tool: 'get_asset_context' } }
-  assert.equal(decodeEvent(persisted, 'job-one', true).payload.tool_name, 'get_asset_context')
+  assert.equal(decodeEvent(persisted, 'job-one').payload.tool_name, 'get_asset_context')
   assert.ok(!Object.prototype.hasOwnProperty.call(persisted.payload, 'tool_name'))
-  assert.throws(() => decodeEvent({ ...persisted, payload: { ...persisted.payload, tool_name: 'get_policy' } }, 'job-one', true), ProtocolError)
+  assert.throws(() => decodeEvent({ ...persisted, payload: { ...persisted.payload, tool_name: 'get_policy' } }, 'job-one'), ProtocolError)
 })

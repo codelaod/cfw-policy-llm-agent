@@ -19,7 +19,7 @@ type Options struct {
 	SensitiveValues []string
 }
 
-var spaRoute = regexp.MustCompile(`^/(?:conversations|overview|findings|e0|inventory(?:/[A-Za-z0-9_-]{1,128})?|audits(?:/[A-Za-z0-9_-]{1,128})?|reports(?:/[A-Za-z0-9_-]{1,128})?)$`)
+var spaRoute = regexp.MustCompile(`^/(?:conversations|overview|findings|inventory(?:/[A-Za-z0-9_-]{1,128})?|audits(?:/[A-Za-z0-9_-]{1,128})?|reports(?:/[A-Za-z0-9_-]{1,128})?)$`)
 var bundledAsset = regexp.MustCompile(`^/assets/[A-Za-z0-9_-]+\.(?:js|css|woff2|svg|png|webp)$`)
 
 func opaqueInventoryRoute(escapedPath string) bool {

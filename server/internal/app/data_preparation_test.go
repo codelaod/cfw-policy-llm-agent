@@ -591,6 +591,7 @@ func TestThreeConversationPreparationsRunWithFourthQueuedAndOneSharedLedger(t *t
 	}
 	once.Do(func() { close(release) })
 	deadline := time.Now().Add(5 * time.Second)
+	var observedAttempts int64
 	for _, j := range jobs {
 		for {
 			view, e := s.Store.ReadJobWorkspace(ctx, j.ID)
@@ -601,6 +602,10 @@ func TestThreeConversationPreparationsRunWithFourthQueuedAndOneSharedLedger(t *t
 				if view.Job.Status != "completed" || view.Audit == nil || view.Job.ConversationID != j.ConversationID {
 					t.Fatal("concurrent product lost conversation binding", view.Job)
 				}
+				if view.AttemptUsage.CloudAttempts <= 0 || view.AttemptUsage.ModelAttempts != 0 {
+					t.Fatal("rules-only job has incorrect attempt usage", view.AttemptUsage)
+				}
+				observedAttempts += view.AttemptUsage.CloudAttempts
 				break
 			}
 			if time.Now().After(deadline) {
@@ -610,8 +615,8 @@ func TestThreeConversationPreparationsRunWithFourthQueuedAndOneSharedLedger(t *t
 		}
 	}
 	usage, e := s.Store.AttemptUsage(ctx, "", "")
-	if e != nil || usage.CloudAttempts != int64(physical.Load()) || usage.ModelAttempts != 0 || usage.CloudAttempts <= 0 || usage.CloudAttempts > 100 {
-		t.Fatal("conversations duplicated shared authorization or lost physical accounting", usage, e)
+	if e != nil || usage.CloudAttempts != observedAttempts || usage.CloudAttempts != int64(physical.Load()) || usage.ModelAttempts != 0 {
+		t.Fatal("job attempt usage did not reconcile with physical requests", usage, e)
 	}
 }
 
@@ -738,5 +743,80 @@ func TestTypedBusinessEmptyTextPreviewAndConfirmUseSameReceiptPath(t *testing.T)
 	}
 	if physical.Load() != before {
 		t.Fatal("typed business work made provider request")
+	}
+}
+
+func TestStaleCompleteCatalogueDoesNotChooseAllForCurrentAudit(t *testing.T) {
+	s, cloud, conversation, physical := preparationIntegration(t)
+	ctx := context.Background()
+	resource := domain.Resource{
+		Provider: "aliyun", AccountRef: cloud.Grant.AccountRef, Region: "cn-hangzhou",
+		ResourceType: "ecs", ResourceID: "i-runtime-synthetic", Name: "new-web", Source: "live_readonly",
+	}
+	coverage := domain.CatalogueCoverage{
+		Source: "live_readonly", AccountRef: resource.AccountRef, Complete: true,
+		Selector: domain.ResourceQuery{Region: resource.Region, ResourceType: resource.ResourceType},
+	}
+	observe := func(at time.Time) {
+		t.Helper()
+		resource.ObservedAt = at.Format(time.RFC3339Nano)
+		coverage.ObservedAt = resource.ObservedAt
+		if err := s.Store.UpsertResources(ctx, cloud.SourceRef, []domain.Resource{resource}, coverage); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Now().UTC()
+	observe(now.Add(-2 * time.Hour))
+	text := "审计杭州所有ECS入向，只运行规则"
+	stale := goalTurn(t, s, conversation.ID, "stale-catalogue", text)
+	if stale.Intent.Catalogue.Complete || stale.Intent.Catalogue.ObservedAt != coverage.ObservedAt || len(stale.Intent.Candidates) != 1 || len(stale.Intent.Selection) != 0 || stale.Intent.Proposal == nil || !stale.Intent.Proposal.RequiresDiscovery {
+		t.Fatal("stale directory must remain visible without freezing the set", stale.Intent)
+	}
+	observe(now.Add(-time.Minute))
+	fresh := goalTurn(t, s, conversation.ID, "fresh-catalogue", text)
+	if !fresh.Intent.Catalogue.Complete || len(fresh.Intent.Selection) != 1 || fresh.Intent.Proposal == nil || fresh.Intent.Proposal.RequiresDiscovery || physical.Load() != 0 {
+		t.Fatal("fresh complete local coverage should preview the set without reads", fresh.Intent)
+	}
+}
+
+func TestFailedRefreshKeepsOriginalReportWithoutAuditingTheOldInputAgain(t *testing.T) {
+	s, cloud, conversation, _ := preparationIntegration(t)
+	ctx := context.Background()
+	old, _ := executeGoal(t, s, cloud, conversation, "refresh-baseline", "检查杭州 ECS i-runtime-synthetic 入向，只运行规则")
+	original, err := s.Store.ReadJobWorkspace(ctx, old.ID)
+	if err != nil || !original.ReportPublished || original.Audit == nil {
+		t.Fatal("expected an original audit and report", err)
+	}
+	reader := &cloudReaderFixture{identityErr: errors.New("unavailable test connection")}
+	cloud.NewReader = func(context.Context, string) (CloudReader, error) { return reader, nil }
+	fresh, err := s.Store.CreateConversation(ctx, "单独强刷", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn := goalTurn(t, s, fresh.ID, "refresh-failure", "强制刷新杭州 ECS i-runtime-synthetic 的入向，只运行规则")
+	if turn.Proposal == nil {
+		t.Fatal("missing explicit refresh plan", turn.Intent)
+	}
+	accepted, err := s.Store.AcceptIntentProposal(ctx, fresh.ID, turn.Proposal.ID, "refresh-failure-accept", s.Plans.ConfigRevision, turn.Intent.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, found, err := s.Store.Claim(ctx)
+	if err != nil || !found || job.ID != accepted.Job.ID {
+		t.Fatal("expected the accepted refresh", err)
+	}
+	workflow := NewWorkflow(s.Store)
+	workflow.Cloud = cloud
+	var failure JobFailure
+	if err := workflow.Run(ctx, job); !errors.As(err, &failure) || failure.Code != "CLOUD_IDENTITY_FAILED" || reader.verified != 1 {
+		t.Fatal("refresh did not preserve the dependency failure", err)
+	}
+	current, err := s.Store.ReadJobWorkspace(ctx, job.ID)
+	if err != nil || current.InputSealed || current.Audit != nil || current.ReportPublished {
+		t.Fatal("a failed refresh must not fall back to the old audit input", err)
+	}
+	previous, err := s.Store.ReadJobWorkspace(ctx, old.ID)
+	if err != nil || previous.Audit == nil || previous.Audit.ID != original.Audit.ID || !previous.ReportPublished {
+		t.Fatal("historical audit and report must remain readable", err)
 	}
 }

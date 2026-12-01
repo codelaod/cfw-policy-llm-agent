@@ -21,13 +21,16 @@ const MaxInputBytes = 5 << 20
 // Material ingestion has its own bounded structure, independent of the number
 // of assets accepted into one execution segment. The byte/token limits remain.
 const MaxMaterialAssets = 10000
-const MaxQueryCells = 50000
 const KernelVersion = "1"
 const NormalizerVersion = "1"
 const ProviderSemanticsVersion = "1"
 
 var ErrInput = errors.New("INPUT_INVALID")
 var ErrUnsupported = errors.New("UNSUPPORTED_INPUT")
+
+var ErrInputVersion = fmt.Errorf("%w: unsupported or missing version", ErrInput)
+var ErrInputScope = fmt.Errorf("%w: input scope mismatch", ErrInput)
+var ErrInputObjectLimit = fmt.Errorf("%w: object limit exceeded", ErrInput)
 
 // DecodeImport only reads bounded JSON. Provenance is assigned here, not by the
 // uploader; the synthetic profile is deliberately not an import capability.
@@ -95,7 +98,7 @@ func ValidateContext(ctx context.Context, in domain.Input) error {
 	}
 	bad := func(message string) error { return fmt.Errorf("%w: %s", ErrInput, message) }
 	if in.SchemaVersion != 1 || in.KernelVersion != KernelVersion || in.NormalizerVersion != NormalizerVersion {
-		return bad("unsupported or missing version")
+		return ErrInputVersion
 	}
 	for _, v := range []string{in.SnapshotVersion, in.ProfileVersion, in.IntentVersion, in.Baseline.Version, in.Scope.Ref, in.Scope.AccountRef, in.Scope.PolicySetRef, in.Scope.ControlPlaneRef} {
 		if v == "" || len(v) > 128 {
@@ -106,7 +109,7 @@ func ValidateContext(ctx context.Context, in domain.Input) error {
 		return fmt.Errorf("%w: only explicit IPv4 partition supported", ErrUnsupported)
 	}
 	if in.Scope.Provider != "aliyun" || !((in.Scope.Boundary == "internet" && (in.Scope.Direction == "in" || in.Scope.Direction == "out")) || (in.Scope.Boundary == "nat" && in.Scope.Direction == "out" && in.Scope.GatewayRef != "")) {
-		return bad("scope is outside the supported partition")
+		return ErrInputScope
 	}
 	if in.SourceKind != "synthetic" && in.SourceKind != "imported" && in.SourceKind != "live_readonly" {
 		return bad("unknown provenance")
@@ -118,7 +121,7 @@ func ValidateContext(ctx context.Context, in domain.Input) error {
 		return bad("collected_at must include a timezone")
 	}
 	if len(in.Policies) > validationObjectLimits(ctx).MaxPolicies || len(in.Assets) > validationObjectLimits(ctx).MaxAssets || len(in.Selection.AssetIDs) > validationObjectLimits(ctx).MaxAssets || len(in.AddressRefs)+len(in.PortRefs) > 2*validationObjectLimits(ctx).MaxPolicies {
-		return bad("object limit exceeded")
+		return ErrInputObjectLimit
 	}
 	if in.Semantics.Version != ProviderSemanticsVersion || in.Semantics.SourceRef == "" {
 		return bad("provider semantics needs version and evidence")
@@ -218,7 +221,7 @@ func ValidateContext(ctx context.Context, in domain.Input) error {
 				return ctx.Err()
 			}
 			if a.ScopeRef != in.Scope.Ref {
-				return bad("business access belongs to another scope")
+				return ErrInputScope
 			}
 			if a.Protocol != "tcp" && a.Protocol != "udp" && a.Protocol != "any" {
 				return fmt.Errorf("%w: business protocol", ErrUnsupported)
@@ -243,8 +246,11 @@ func ValidateContext(ctx context.Context, in domain.Input) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if a.ID == "" || len(a.ID) > 128 || seen[a.ID] || a.ScopeRef != in.Scope.Ref || !selected[a.ID] {
-			return bad("asset identity, selection, or scope mismatch")
+		if a.ScopeRef != in.Scope.Ref || !selected[a.ID] {
+			return ErrInputScope
+		}
+		if a.ID == "" || len(a.ID) > 128 || seen[a.ID] {
+			return bad("invalid or duplicate asset identity")
 		}
 		seen[a.ID] = true
 		if a.Protection != nil {
@@ -319,14 +325,14 @@ func ValidateContext(ctx context.Context, in domain.Input) error {
 		}
 	}
 	if len(seen) != len(selected) {
-		return bad("selected asset absent from frozen input")
+		return ErrInputScope
 	}
 	for _, ref := range in.AddressRefs {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		if ref.ScopeRef != in.Scope.Ref {
-			return bad("address reference scope mismatch")
+			return ErrInputScope
 		}
 		if len(ref.Members) > 20000 {
 			return bad("reference member limit")
@@ -341,7 +347,7 @@ func ValidateContext(ctx context.Context, in domain.Input) error {
 			return ctx.Err()
 		}
 		if ref.ScopeRef != in.Scope.Ref {
-			return bad("port reference scope mismatch")
+			return ErrInputScope
 		}
 		members += len(ref.Members)
 		if err := validPorts(ref.Members); err != nil {
@@ -353,8 +359,11 @@ func ValidateContext(ctx context.Context, in domain.Input) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if p.ID == "" || len(p.ID) > 128 || seen[p.ID] || p.ScopeRef != in.Scope.Ref {
-			return bad("policy identity/scope mismatch")
+		if p.ScopeRef != in.Scope.Ref {
+			return ErrInputScope
+		}
+		if p.ID == "" || len(p.ID) > 128 || seen[p.ID] {
+			return bad("invalid or duplicate policy identity")
 		}
 		seen[p.ID] = true
 		if p.Priority < 0 || p.Priority > 1000000 {

@@ -283,13 +283,13 @@ func (a *API) sources(c *gin.Context) {
 }
 
 // collectionOptions godoc
-// @Summary Read explicit local collection choices; never checks credentials or calls a provider
+// @Summary Read local collection choices from configuration and observed resources
 // @Tags Workspace
 // @Produce json
 // @Security AppToken
 // @Param id path string true "Configured data source reference"
 // @Success 200 {object} app.CollectionOptions
-// @Failure 401,403,404 {object} Error
+// @Failure 401,403,404,500 {object} Error
 // @Router /data-sources/{id}/collection-options [get]
 func (a *API) collectionOptions(c *gin.Context) {
 	cloud := a.plans.Cloud
@@ -297,7 +297,12 @@ func (a *API) collectionOptions(c *gin.Context) {
 		fail(c, 404, "NOT_FOUND", "configured source not found")
 		return
 	}
-	c.JSON(200, cloud.Options())
+	options, err := cloud.Options(c.Request.Context())
+	if err != nil {
+		fail(c, 500, "COLLECTION_OPTIONS_UNAVAILABLE", "local collection choices unavailable")
+		return
+	}
+	c.JSON(200, options)
 }
 
 // scopes godoc
@@ -515,15 +520,22 @@ func (a *API) importSnapshot(c *gin.Context) {
 		return
 	}
 	v, e := a.audits.Import(inputCtx, data)
-	if e != nil {
-		if errors.Is(e, audit.ErrInput) || errors.Is(e, audit.ErrUnsupported) || errors.Is(e, storage.ErrInputInvalid) {
-			fail(c, 422, "INVALID_IMPORT", "invalid or unsupported input artifact")
-		} else {
-			storeError(c, e)
-		}
-		return
+	switch {
+	case e == nil:
+		reply(c, 201, v, nil)
+	case errors.Is(e, audit.ErrInputVersion):
+		fail(c, 422, "INVALID_IMPORT_VERSION", "use the supported schema, kernel and normalizer versions")
+	case errors.Is(e, audit.ErrInputScope):
+		fail(c, 422, "INVALID_IMPORT_SCOPE", "check the partition and the scope of the selected objects")
+	case errors.Is(e, audit.ErrInputObjectLimit):
+		fail(c, 422, "INVALID_IMPORT_OBJECT_LIMIT", "reduce the number of objects and retry")
+	case errors.Is(e, audit.ErrUnsupported):
+		fail(c, 422, "UNSUPPORTED_INPUT", "the artifact includes unsupported scope or fields")
+	case errors.Is(e, audit.ErrInput), errors.Is(e, storage.ErrInputInvalid):
+		fail(c, 422, "INVALID_IMPORT", "check the normalized input fields and rule baseline")
+	default:
+		storeError(c, e)
 	}
-	reply(c, 201, v, nil)
 }
 
 // example godoc

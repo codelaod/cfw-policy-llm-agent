@@ -64,10 +64,10 @@ export function decodeJob(value: unknown, id?: string): Job {
   }
   return value as Job
 }
-export function decodeEvent(value: unknown, jobId: string, business = false): JobEvent {
+export function decodeEvent(value: unknown, jobId: string): JobEvent {
   if (!record(value) || value.schema_version !== 1 || value.job_id !== jobId
     || !Number.isSafeInteger(value.seq) || Number(value.seq) < 1 || !validTime(value.occurred_at)
-    || !(business ? ['job_status', 'stage_changed', 'job_terminal', 'tool_started', 'tool_finished', 'findings_available', 'message_available', 'report_available'] : ['job_status', 'stage_changed', 'job_terminal']).includes(String(value.type)) || !record(value.payload)) {
+    || !['job_status', 'stage_changed', 'job_terminal', 'tool_started', 'tool_finished', 'findings_available', 'message_available', 'report_available'].includes(String(value.type)) || !record(value.payload)) {
     throw new ProtocolError()
   }
   if (value.type === 'stage_changed') {
@@ -86,13 +86,8 @@ export function decodeEvent(value: unknown, jobId: string, business = false): Jo
 
 export class ApiClient {
   private readonly token: () => string
-  private readonly jobBase: string
-  readonly businessEvents: boolean
-  constructor(token: () => string, jobBase = '/e0/jobs') {
-    if (!['/e0/jobs', '/jobs'].includes(jobBase)) throw new Error('Unknown job namespace')
-    this.token = token; this.jobBase = jobBase; this.businessEvents = jobBase === '/jobs'
-  }
-  jobPath(id: string) { return `${this.jobBase}/${encodeURIComponent(id)}` }
+  constructor(token: () => string) { this.token = token }
+  jobPath(id: string) { return `/jobs/${encodeURIComponent(id)}` }
 
   async request(path: string, init: RequestInit = {}, timeout = 10000): Promise<Response> {
     const headers = new Headers(init.headers)
@@ -122,13 +117,6 @@ export class ApiClient {
   }
 
   async health(): Promise<void> { await this.requestJSON('/health') }
-  async createJob(conversationId: string, requestId: string): Promise<Job> {
-    const value = await this.requestJSON('/e0/jobs', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ conversation_id: conversationId, client_request_id: requestId }),
-    })
-    return decodeJob(value)
-  }
   async getJob(id: string, signal?: AbortSignal): Promise<Job> {
     return decodeJob(await this.requestJSON(this.jobPath(id), { signal }), id)
   }
@@ -137,7 +125,7 @@ export class ApiClient {
     if (!record(value) || !Array.isArray(value.events) || value.events.length > 100
       || !Number.isSafeInteger(value.next_seq) || !Number.isSafeInteger(value.last_seq)
       || Number(value.last_seq) < after || typeof value.has_more !== 'boolean') throw new ProtocolError()
-    const events = value.events.map(event => decodeEvent(event, id, this.businessEvents))
+    const events = value.events.map(event => decodeEvent(event, id))
     const expected = events.length ? events[events.length - 1]!.seq : after
     if (value.next_seq !== expected || expected > Number(value.last_seq)
       || value.has_more !== (expected < Number(value.last_seq)) || (value.has_more && events.length === 0)) throw new ProtocolError()

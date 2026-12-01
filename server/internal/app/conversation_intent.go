@@ -59,7 +59,9 @@ var cancelWords = regexp.MustCompile(`取消(?:当前)?(?:任务|审计)|停止(
 var writeWords = regexp.MustCompile(`(?:直接|自动|帮我).*(?:删除.*策略|下发|云端修改|修复)|扩大权限|切换.*账号|其他账号`)
 var unsupportedWords = regexp.MustCompile(`端到端|全账号合规|证明.*可达`)
 var rulesWords = regexp.MustCompile(`只(?:做|运行|查|要).*规则|不用模型|不使用模型|仅规则`)
-var modelWords = regexp.MustCompile(`使用模型|模型补充|启用模型`)
+var modelWords = regexp.MustCompile(`用模型|模型(?:补充|补查|解释|分析)|启用模型`)
+var auditRequestWords = regexp.MustCompile(`^(?:(?:请|帮我|先)\s*)*(?:审计|核查|检查)`)
+var historicalReportWords = regexp.MustCompile(`固定报告|历史报告|旧报告|原报告|(?:上次|上轮|刚才).*报告`)
 var refreshWords = regexp.MustCompile(`已.*(?:改好|修改|整改)|重新采集|强制刷新|刷新.*复审`)
 var acceptPlanWords = regexp.MustCompile(`^(?:确认按当前计划开始审计|确认(?:执行|审计|本次|当前)?计划|确认(?:开始|执行)(?:审计)?|接受(?:本次|当前)?计划(?:并开始)?|开始吧|开始审计|就按(?:这个|当前)计划执行)[。！!\s]*$`)
 
@@ -365,6 +367,11 @@ func (s *IntentService) Turn(ctx context.Context, conversation, key string, req 
 		reportRef = regexp.MustCompile(`\breport_[a-f0-9]{32}\b`).FindString(actionText)
 	}
 	asksHistory := regexp.MustCompile("解释|依据|影响|优先级|未检查|缺什么|需要.*业务信息").MatchString(actionText)
+	if reportRef == "" && auditRequestWords.MatchString(actionText) && modelWords.MatchString(actionText) && !historicalReportWords.MatchString(actionText) {
+		// A request to audit a target and have the model explain the result
+		// belongs to the new audit. A referenced report stays historical.
+		asksHistory = false
+	}
 	asksRoleInference := regexp.MustCompile("判断.*用途|推断.*角色|分析.*可能.*服务").MatchString(actionText)
 	asksCurrent := regexp.MustCompile("现在|当前状态|最新|当前配置").MatchString(actionText)
 	businessIntent := req.Business != nil || businessSignal.MatchString(actionText)
@@ -616,7 +623,7 @@ func (s *IntentService) Turn(ctx context.Context, conversation, key string, req 
 		newQuery.ResourceIDs, newQuery.Tags = nil, nil
 	}
 	multipleSpoken := strings.Contains(locatorText, "所有") || strings.Contains(locatorText, "全部") || strings.Contains(locatorText, "这些") || strings.Contains(locatorText, "这几台") || len(idsInText) > 1
-	singularSpoken := strings.Contains(locatorText, "这台") || strings.Contains(locatorText, "这一台") || strings.Contains(locatorText, "单台") || strings.Contains(locatorText, "一个网关")
+	singularSpoken := strings.Contains(locatorText, "这台") || strings.Contains(locatorText, "这一台") || strings.Contains(locatorText, "单台") || strings.Contains(locatorText, "一个网关") || strings.Contains(locatorText, "刚才那个")
 	if explicitTarget || singularSpoken {
 		in.AllowMultiple = multipleSpoken
 	}
@@ -757,7 +764,7 @@ func (s *IntentService) Turn(ctx context.Context, conversation, key string, req 
 	} else if explicitTarget {
 		in.ResourceGroupVersionID = ""
 	}
-	meaningful := regexp.MustCompile("审计|检查|核查|复审|入向|出向|规则|模型|刷新|复用|这台|这些|基线|风险|白名单|来源|网关|ECS|分批|预览|继续").MatchString(scopeText)
+	meaningful := singularSpoken || regexp.MustCompile("审计|检查|核查|复审|入向|出向|规则|模型|刷新|复用|这些|基线|风险|白名单|来源|网关|ECS|分批|预览|继续").MatchString(scopeText)
 	if !explicitTarget && !explicitRegion && !meaningful {
 		localOnly = true
 		reply = "我负责云防火墙配置审计。可以说明资源名称／ID和边界，或查询当前任务进度。原目标与计划保持不变。"
@@ -877,6 +884,7 @@ func (s *IntentService) Turn(ctx context.Context, conversation, key string, req 
 		}
 		return storage.IntentTurnResult{}, err
 	}
+	s.qualifyCatalogueForCurrentAudit(in, &page.Coverage)
 	in.Catalogue = page.Coverage
 	in.Selection = []domain.Resource{}
 	in.Candidates = page.Items
